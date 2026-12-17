@@ -45,16 +45,18 @@ export default function BuyerBalance() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col bg-[#F5F6F8]">
       <Navbar />
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
-        <h1 className="text-2xl font-bold">Saldo Saya</h1>
-        <div className="mt-6 card bg-gradient-to-r from-primary-600 to-primary-700 p-6 text-white">
-          <div className="flex items-center gap-3">
-            <Wallet size={32} />
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-20 pt-5 sm:py-7 md:pb-12">
+        <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">Saldo Akun</h1>
+        <div className="mt-4 rounded-xl border border-primary-700 bg-primary-700 p-5 text-white">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/15">
+              <Wallet size={22} />
+            </div>
             <div>
-              <p className="text-sm text-primary-100">Saldo Tersedia</p>
-              <p className="text-3xl font-bold">{formatCurrency(balance)}</p>
+              <p className="text-xs font-medium text-primary-100">Saldo Tersedia</p>
+              <p className="price-text text-2xl font-extrabold sm:text-3xl">{formatCurrency(balance)}</p>
             </div>
           </div>
         </div>

@@ -3,28 +3,32 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif']
+      },
       colors: {
         primary: {
-          50: '#e5f1f8',
-          100: '#b8d9ec',
+          50: '#edf7fb',
+          100: '#d3ebf5',
+          200: '#a8d7eb',
+          300: '#70bcdb',
+          400: '#399ec6',
           500: '#1682ae',
           600: '#126d92',
           700: '#0e5876',
-          800: '#0a4660'
+          800: '#0a4660',
+          900: '#08364b'
         },
         accent: {
-          500: '#f9a825',
-          600: '#f09815'
+          50: '#fffbeb',
+          100: '#fef3c7',
+          500: '#f59e0b',
+          600: '#d97706'
         }
       },
-      keyframes: {
-        'hero-zoom': {
-          '0%, 100%': { transform: 'scale(1)' },
-          '50%': { transform: 'scale(1.03)' }
-        }
-      },
-      animation: {
-        'hero-zoom': 'hero-zoom 4s ease-in-out infinite'
+      boxShadow: {
+        card: '0 1px 2px rgba(16, 24, 40, 0.05)',
+        'card-hover': '0 4px 12px rgba(16, 24, 40, 0.08)'
       }
     }
   },

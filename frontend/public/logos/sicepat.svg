@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 48" role="img" aria-label="SiCepat Ekspres">
+  <rect width="180" height="48" rx="6" fill="#ffffff"/>
+  <path d="M12 16h18l-3 5H9l3-5zm-4 9h16l-3 5H5l3-5z" fill="#D9232E"/>
+  <text x="34" y="31" font-family="Arial Black, Impact, sans-serif" font-style="italic" font-weight="900" font-size="22" letter-spacing="-0.5" fill="#D9232E">SICEPAT</text>
+  <text x="115" y="42" font-family="Arial, sans-serif" font-weight="700" font-size="9" letter-spacing="1.2" fill="#475569">EKSPRES</text>
+</svg>

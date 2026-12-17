@@ -23,6 +23,7 @@ import { assetUrl, formatCurrency } from "../utils/api";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
 import QuantityInput from "../components/ui/QuantityInput";
+import BrandLogo from "../components/ui/BrandLogo";
 import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
 
@@ -35,8 +36,8 @@ const COURIER_META = {
   },
 };
 
-const QRIS_WALLETS = ["GoPay", "OVO", "DANA", "ShopeePay", "LinkAja", "m-Banking"];
-const VA_BANKS = ["BCA", "Mandiri", "BNI", "BRI", "Permata", "CIMB", "BSI"];
+const QRIS_WALLETS = ["gopay", "ovo", "dana", "shopeepay", "linkaja"];
+const VA_BANKS = ["bca", "mandiri", "bni", "bri", "bsi", "permata", "cimb"];
 
 export default function Checkout() {
   const { items, total, clearCart, updateQty } = useCart();
@@ -371,9 +372,9 @@ export default function Checkout() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-50">
+    <div className="flex min-h-screen flex-col bg-[#F5F6F8]">
       <Navbar />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-5 sm:py-7 md:pb-12">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Checkout</h1>
@@ -587,13 +588,16 @@ export default function Checkout() {
                           key={tab.key}
                           type="button"
                           onClick={() => setCourierFilter(tab.key)}
-                          className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                             courierFilter === tab.key
-                              ? "bg-primary-600 text-white shadow-sm"
-                              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                              ? "border-primary-600 bg-primary-50 text-primary-700"
+                              : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
                           }`}
                         >
-                          {tab.label}
+                          {tab.key !== "all" && (
+                            <BrandLogo brand={tab.key} size="xs" boxed={false} />
+                          )}
+                          <span>{tab.label}</span>
                         </button>
                       ))}
                     </div>
@@ -651,12 +655,13 @@ export default function Checkout() {
                                         : "border-gray-200 bg-white hover:border-gray-300"
                                     }`}
                                   >
-                                    <div className="flex items-start justify-between gap-2">
-                                      <span
-                                        className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-bold ${meta.badge}`}
-                                      >
-                                        {meta.label} {svc.service}
-                                      </span>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2">
+                                        <BrandLogo brand={svc.code} size="xs" />
+                                        <span className="text-xs font-bold text-gray-900">
+                                          {svc.service}
+                                        </span>
+                                      </div>
                                       {isSelected && (
                                         <CheckCircle2
                                           size={16}
@@ -740,21 +745,14 @@ export default function Checkout() {
                               Populer • Instan
                             </span>
                           </div>
-                          <span className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
-                            QRIS
-                          </span>
+                          <BrandLogo brand="qris" size="sm" />
                         </div>
                         <p className="mt-1 text-xs text-gray-500">
                           Scan kode QR langsung dari aplikasi e-wallet atau mobile banking apa saja.
                         </p>
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           {QRIS_WALLETS.map((w) => (
-                            <span
-                              key={w}
-                              className="rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-600"
-                            >
-                              {w}
-                            </span>
+                            <BrandLogo key={w} brand={w} size="xs" />
                           ))}
                         </div>
                       </div>
@@ -788,21 +786,14 @@ export default function Checkout() {
                               Otomatis
                             </span>
                           </div>
-                          <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                            DOKU VA
-                          </span>
+                          <BrandLogo brand="doku" size="sm" />
                         </div>
                         <p className="mt-1 text-xs text-gray-500">
                           Bayar via nomor Virtual Account dari ATM, m-Banking, atau Internet Banking.
                         </p>
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           {VA_BANKS.map((bank) => (
-                            <span
-                              key={bank}
-                              className="rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-gray-700"
-                            >
-                              {bank}
-                            </span>
+                            <BrandLogo key={bank} brand={bank} size="xs" />
                           ))}
                         </div>
                       </div>

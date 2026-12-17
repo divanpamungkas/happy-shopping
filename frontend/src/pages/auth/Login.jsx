@@ -161,21 +161,23 @@ export default function Login() {
     form.identifier && !form.identifier.includes("@") && /^\+?[\d\s()-]+$/.test(form.identifier);
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-br from-primary-50 to-primary-100">
+    <div className="flex min-h-screen flex-col bg-[#F5F6F8]">
       <Navbar />
-      <div className="flex flex-1 items-center justify-center px-4 py-16">
-        <div className="card w-full max-w-md p-8">
-          <h1 className="text-2xl font-bold text-gray-900">
-            {otpMode ? "Verifikasi OTP" : forgotMode ? "Reset Password" : "Masuk"}
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
+      <div className="flex flex-1 items-center justify-center px-4 py-10 sm:py-14">
+        <div className="w-full max-w-md rounded-xl border border-gray-200/80 bg-white p-6 shadow-sm sm:p-8">
+          <div className="mb-1 flex items-center justify-between">
+            <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">
+              {otpMode ? "Verifikasi OTP" : forgotMode ? "Reset Password" : "Masuk ke Akun"}
+            </h1>
+          </div>
+          <p className="text-xs leading-relaxed text-gray-500 sm:text-sm">
             {otpMode
               ? `Masukkan kode OTP 6 digit yang dikirim ke WhatsApp ${otpData.phone_hint || "Anda"}.`
               : forgotMode
-                ? "Reset password akun Anda melalui kode OTP WhatsApp."
+                ? "Masukkan nomor WhatsApp atau email terdaftar untuk menerima kode OTP."
                 : from === "/checkout"
-                  ? "Masuk untuk menyelesaikan pesanan Anda"
-                  : "Masuk menggunakan Email atau Nomor Telepon terdaftar"}
+                  ? "Masuk untuk melanjutkan checkout pesanan Anda."
+                  : "Masuk menggunakan Email atau Nomor Telepon terdaftar."}
           </p>
 
           {otpMode ? (

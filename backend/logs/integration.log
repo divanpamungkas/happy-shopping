@@ -98,3 +98,17 @@
 {"timestamp":"2026-12-17T09:31:15.366Z","level":"INFO","scope":"KOMERCE_DELIVERY","message":"Pickup requested","meta":{"order_no":"KOM22117202612171631","status":"success","awb":"010116260023491","pickupDate":"2026-12-18","pickupTime":"10:00:00"}}
 {"timestamp":"2026-12-17T09:31:23.168Z","level":"INFO","scope":"KOMERCE_DELIVERY","message":"Shipping label generated","meta":{"order_no":"KOM22117202612171631","savedPublicPath":"/uploads-happy-shopping/labels/label-HS-20261217-9535.pdf","hasBase64":true}}
 {"timestamp":"2026-12-17T09:31:23.448Z","level":"INFO","scope":"KOMERCE_DELIVERY","message":"Auto shipment finished (seller_manual_trigger)","meta":{"order_id":55,"order_number":"HS-20261217-9535","komerce_order_no":"KOM22117202612171631","tracking_number":"010116260023491","shipping_label_url":"/uploads-happy-shopping/labels/label-HS-20261217-9535.pdf","sandbox_fallback":true}}
+{"timestamp":"2026-12-17T12:16:05.848Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-17T12:16:06.447Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:06:59.948Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:07:00.306Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:09:10.392Z","level":"INFO","scope":"RAJAONGKIR","message":"GET cities","meta":{"provinceId":"19","isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:09:12.970Z","level":"INFO","scope":"RAJAONGKIR","message":"GET districts","meta":{"cityId":"260","isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:09:12.977Z","level":"INFO","scope":"RAJAONGKIR","message":"Calculate shipping cost","meta":{"origin":"2373","destination":"260","weight":100,"couriers":["jne","jnt","sicepat"],"destinationType":"city","isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:09:15.385Z","level":"INFO","scope":"RAJAONGKIR","message":"Calculate shipping cost","meta":{"origin":"2373","destination":"2605","weight":100,"couriers":["jne","jnt","sicepat"],"destinationType":"district","isLegacyPro":false}}
+{"timestamp":"2026-12-17T14:09:29.712Z","level":"INFO","scope":"ORDER","message":"Orders created","meta":{"buyer_id":57,"payment_type":"doku_qris","stock_deducted_now":false,"idempotencyKey":"[REDACTED]","order_ids":[56],"total":135000}}
+{"timestamp":"2026-12-17T14:09:29.789Z","level":"INFO","scope":"DOKU","message":"POST /checkout/v1/payment","meta":{"mode":"sandbox","requestId":"f22839d3-0df1-4406-82e2-8d0301cc72af","invoice":"INV-56-1797516569764"}}
+{"timestamp":"2026-12-17T14:09:30.610Z","level":"ERROR","scope":"DOKU","message":"API error 400","meta":{"requestTarget":"/checkout/v1/payment","requestId":"f22839d3-0df1-4406-82e2-8d0301cc72af","response":{"message":["PAYMENT CHANNEL IS INACTIVE"]}}}
+{"timestamp":"2026-12-17T14:09:30.623Z","level":"WARN","scope":"DOKU","message":"QRIS inactive in sandbox, falling back to e-wallet channels","meta":{"invoiceNumber":"INV-56-1797516569764"}}
+{"timestamp":"2026-12-17T14:09:30.626Z","level":"INFO","scope":"DOKU","message":"POST /checkout/v1/payment","meta":{"mode":"sandbox","requestId":"031d7637-def9-478a-ad3c-7818ea83a6c6","invoice":"INV-56-1797516569764"}}
+{"timestamp":"2026-12-17T14:09:31.229Z","level":"INFO","scope":"DOKU","message":"Payment created","meta":{"invoiceNumber":"INV-56-1797516569764","tokenId":"[REDACTED]","expiredDate":"2026-12-17T15:09:30Z","fallbackUsed":true}}

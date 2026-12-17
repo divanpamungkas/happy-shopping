@@ -1,48 +1,85 @@
 import { useEffect, useState } from 'react';
-import { Search, SlidersHorizontal, ShoppingBag, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  SlidersHorizontal,
+  X,
+  ChevronRight,
+  RotateCcw,
+} from 'lucide-react';
 import { get } from '../utils/request';
 import { API_ENDPOINTS } from '../utils/endpoints';
-import useDebounce from '../hooks/useDebounce';
-import ProductCard, { EmptyState } from '../components/product/ProductCard';
+import ProductCard, {
+  EmptyState,
+  ProductCardSkeleton,
+} from '../components/product/ProductCard';
 import Pagination from '../components/ui/Pagination';
-import LoadingSpinner from '../components/ui/LoadingSpinner';
 import Navbar from '../components/layout/Navbar';
 import Footer from '../components/layout/Footer';
 
-export default function Products() {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [sort, setSort] = useState('newest');
+const SORT_OPTIONS = [
+  { value: 'newest', label: 'Terbaru' },
+  { value: 'popular', label: 'Terlaris' },
+  { value: 'price_asc', label: 'Harga Terendah' },
+  { value: 'price_desc', label: 'Harga Tertinggi' },
+];
 
-  const debouncedSearch = useDebounce(search, 300);
+export default function Products() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+
+  const search = searchParams.get('search') || '';
+  const categoryId = searchParams.get('category_id') || '';
+  const sellerId = searchParams.get('seller_id') || '';
+  const sort = searchParams.get('sort') || 'newest';
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+
+  const updateParam = (updates) => {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(updates).forEach(([k, v]) => {
+      if (v === '' || v === null || v === undefined) {
+        next.delete(k);
+      } else {
+        next.set(k, String(v));
+      }
+    });
+    if (!('page' in updates)) {
+      next.delete('page');
+    }
+    setSearchParams(next);
+  };
 
   useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, sort]);
+    get(API_ENDPOINTS.CATEGORIES.LIST)
+      .then((res) => setCategories(res.data || []))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
-
     setLoading(true);
 
-    get(API_ENDPOINTS.PRODUCTS.LIST, {
-      page,
-      limit: 12,
-      search: debouncedSearch,
-      sort
-    })
-      .then(res => {
+    const params = { page, limit: 16, sort };
+    if (search) params.search = search;
+    if (categoryId) params.category_id = categoryId;
+    if (sellerId) params.seller_id = sellerId;
+
+    get(API_ENDPOINTS.PRODUCTS.LIST, params)
+      .then((res) => {
         if (!active) return;
         setProducts(res.data || []);
+        setTotal(res.pagination?.total || 0);
         setTotalPages(res.pagination?.totalPages || 1);
       })
-      .catch(error => {
+      .catch((error) => {
         console.error('Gagal memuat katalog produk:', error);
         if (active) {
           setProducts([]);
+          setTotal(0);
           setTotalPages(1);
         }
       })
@@ -53,153 +90,296 @@ export default function Products() {
     return () => {
       active = false;
     };
-  }, [page, debouncedSearch, sort]);
+  }, [page, search, categoryId, sellerId, sort]);
 
-  const clearSearch = () => {
-    setSearch('');
-    setPage(1);
-  };
+  const activeCategory = categories.find(
+    (c) => String(c.id) === String(categoryId),
+  );
+  const hasFilters = Boolean(search || categoryId || sellerId);
 
-  return (
-    <div className="flex min-h-screen flex-col bg-slate-50">
-      <Navbar />
+  const FilterPanel = ({ onClose }) => (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+        <span className="text-sm font-bold text-gray-900">Filter</span>
+        {hasFilters && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchParams({});
+              onClose?.();
+            }}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 hover:underline"
+          >
+            <RotateCcw size={12} /> Reset
+          </button>
+        )}
+      </div>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:py-9">
-
-        {/* Judul katalog */}
-        <section className="overflow-hidden rounded-2xl bg-gradient-to-r from-primary-700 to-primary-500 p-5 text-white shadow-sm md:p-8">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div>
-              <div className="mb-2 flex items-center gap-2 text-sm text-white/80">
-                <ShoppingBag size={17} />
-                Marketplace Multi Seller
-              </div>
-              <h1 className="text-2xl font-bold md:text-3xl">
-                Temukan Produk Favorit Anda
-              </h1>
-              <p className="mt-2 max-w-xl text-sm text-white/85 md:text-base">
-                Jelajahi berbagai pilihan produk dari toko-toko HappyShopping.
-              </p>
-            </div>
-            <div className="hidden rounded-2xl bg-white/15 p-4 sm:block">
-              <ShoppingBag size={45} />
-            </div>
-          </div>
-        </section>
-
-        {/* Pencarian dan pengurutan */}
-        <section className="mt-5 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5">
-          <div className="mb-4">
-            <h2 className="font-bold text-gray-900">Cari Produk</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Masukkan nama produk yang ingin Anda cari
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-3 md:flex-row">
-            <div className="relative flex-1">
-              <Search
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                size={19}
-              />
-              <input
-                className="input-field w-full pl-10 pr-10"
-                placeholder="Contoh: sepatu, pakaian, makanan..."
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-              />
-
-              {search && (
+      <div>
+        <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+          Kategori
+        </h3>
+        <ul className="space-y-1">
+          <li>
+            <button
+              type="button"
+              onClick={() => {
+                updateParam({ category_id: '' });
+                onClose?.();
+              }}
+              className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                !categoryId
+                  ? 'bg-primary-50 font-semibold text-primary-700'
+                  : 'text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              Semua Kategori
+            </button>
+          </li>
+          {categories.map((cat) => {
+            const active = String(cat.id) === String(categoryId);
+            return (
+              <li key={cat.id}>
                 <button
                   type="button"
-                  onClick={clearSearch}
-                  aria-label="Hapus pencarian"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                  onClick={() => {
+                    updateParam({ category_id: cat.id });
+                    onClose?.();
+                  }}
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                    active
+                      ? 'bg-primary-50 font-semibold text-primary-700'
+                      : 'text-gray-700 hover:bg-gray-50'
+                  }`}
                 >
-                  <X size={18} />
+                  {cat.name}
                 </button>
-              )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div className="border-t border-gray-100 pt-4">
+        <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+          Urutkan
+        </h3>
+        <div className="space-y-1">
+          {SORT_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => {
+                updateParam({ sort: opt.value });
+                onClose?.();
+              }}
+              className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                sort === opt.value
+                  ? 'bg-primary-50 font-semibold text-primary-700'
+                  : 'text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F5F6F8]">
+      <Navbar />
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:py-6">
+        {/* Breadcrumb */}
+        <nav className="mb-4 flex items-center gap-1.5 text-xs text-gray-500">
+          <Link to="/" className="hover:text-primary-600">
+            Beranda
+          </Link>
+          <ChevronRight size={13} />
+          <span className="font-medium text-gray-800">
+            {activeCategory ? activeCategory.name : 'Katalog Produk'}
+          </span>
+        </nav>
+
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Desktop Sidebar */}
+          <aside className="hidden lg:col-span-3 lg:block xl:col-span-2">
+            <div className="sticky top-28 rounded-xl border border-gray-200/80 bg-white p-4">
+              <FilterPanel />
+            </div>
+          </aside>
+
+          {/* Main Product Area */}
+          <div className="lg:col-span-9 xl:col-span-10">
+            {/* Toolbar */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200/80 bg-white px-4 py-3">
+              <div className="text-sm text-gray-600">
+                Menampilkan{' '}
+                <span className="price-text font-bold text-gray-900">
+                  {total}
+                </span>{' '}
+                produk
+                {search && (
+                  <span>
+                    {' '}
+                    untuk <strong className="text-gray-900">"{search}"</strong>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileFilterOpen(true)}
+                  className="btn-secondary !px-3 !py-1.5 text-xs lg:hidden"
+                >
+                  <SlidersHorizontal size={14} /> Filter
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-xs text-gray-500 sm:inline">
+                    Urutkan:
+                  </span>
+                  <select
+                    value={sort}
+                    onChange={(e) => updateParam({ sort: e.target.value })}
+                    aria-label="Urutkan produk"
+                    className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 outline-none focus:border-primary-600"
+                  >
+                    {SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 md:w-64">
-              <SlidersHorizontal className="shrink-0 text-primary-600" size={19} />
-              <select
-                className="input-field w-full"
-                value={sort}
-                onChange={event => setSort(event.target.value)}
-                aria-label="Urutkan produk"
-              >
-                <option value="newest">Terbaru</option>
-                <option value="popular">Terpopuler</option>
-                <option value="price_asc">Harga Terendah</option>
-                <option value="price_desc">Harga Tertinggi</option>
-              </select>
-            </div>
-          </div>
-        </section>
+            {/* Active Filter Chips */}
+            {hasFilters && (
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                {search && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
+                    Kata kunci: {search}
+                    <button
+                      type="button"
+                      onClick={() => updateParam({ search: '' })}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
+                {activeCategory && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
+                    Kategori: {activeCategory.name}
+                    <button
+                      type="button"
+                      onClick={() => updateParam({ category_id: '' })}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
+                {sellerId && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
+                    Filter Toko
+                    <button
+                      type="button"
+                      onClick={() => updateParam({ seller_id: '' })}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSearchParams({})}
+                  className="text-xs font-semibold text-gray-500 hover:text-primary-600"
+                >
+                  Hapus Semua
+                </button>
+              </div>
+            )}
 
-        {/* Hasil katalog */}
-        <section className="mt-7">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xl font-bold text-gray-900">
-                Semua Produk
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                {search
-                  ? `Hasil pencarian: ${search}`
-                  : 'Pilihan produk dari para penjual'}
-              </p>
-            </div>
-
-            <span className="rounded-full bg-white px-3 py-2 text-xs font-medium text-gray-600 shadow-sm">
-              Halaman {page} dari {totalPages}
-            </span>
-          </div>
-
-          {loading ? (
-            <div className="rounded-2xl bg-white py-12">
-              <LoadingSpinner />
-            </div>
-          ) : products.length > 0 ? (
-            <>
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
-                {products.map(product => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                  />
+            {/* Grid */}
+            {loading ? (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <ProductCardSkeleton key={i} />
                 ))}
               </div>
-
-              <div className="mt-8 rounded-xl bg-white p-3 shadow-sm">
-                <Pagination
-                  page={page}
-                  totalPages={totalPages}
-                  onPageChange={setPage}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-              <EmptyState
-                title="Produk tidak ditemukan"
-                desc="Coba kata kunci lain atau hapus pencarian Anda."
-              />
-              {search && (
-                <div className="mt-4 text-center">
-                  <button
-                    onClick={clearSearch}
-                    className="rounded-lg bg-primary-600 px-5 py-2 text-sm font-semibold text-white hover:bg-primary-700"
-                  >
-                    Tampilkan Semua Produk
-                  </button>
+            ) : products.length > 0 ? (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4">
+                  {products.map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
                 </div>
-              )}
-            </div>
-          )}
-        </section>
+
+                {totalPages > 1 && (
+                  <div className="mt-6 rounded-xl border border-gray-200/80 bg-white p-3">
+                    <Pagination
+                      page={page}
+                      totalPages={totalPages}
+                      onPageChange={(nextPage) =>
+                        updateParam({ page: nextPage })
+                      }
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="rounded-xl border border-gray-200/80 bg-white p-6">
+                <EmptyState
+                  title="Produk tidak ditemukan"
+                  desc="Coba ganti kata kunci pencarian atau hapus filter yang aktif."
+                />
+                {hasFilters && (
+                  <div className="mt-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setSearchParams({})}
+                      className="btn-primary"
+                    >
+                      Tampilkan Semua Produk
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </main>
+
+      {/* Mobile Filter Drawer */}
+      {mobileFilterOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setMobileFilterOpen(false)}
+          />
+          <div className="absolute inset-y-0 right-0 flex w-72 max-w-[85vw] flex-col bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-base font-bold text-gray-900">
+                Filter Katalog
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(false)}
+                className="rounded-lg p-1 text-gray-500 hover:bg-gray-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              <FilterPanel onClose={() => setMobileFilterOpen(false)} />
+            </div>
+          </div>
+        </div>
+      )}
 
       <Footer />
     </div>

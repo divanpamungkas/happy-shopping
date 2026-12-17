@@ -60,12 +60,23 @@ const getAllowedStatuses = (status) => {
   return [status];
 };
 
+const STATUS_TABS = [
+  { value: "", label: "Semua" },
+  { value: "pending", label: "Menunggu" },
+  { value: "processing", label: "Diproses" },
+  { value: "shipped", label: "Dikirim" },
+  { value: "delivered", label: "Terkirim" },
+  { value: "completed", label: "Selesai" },
+  { value: "cancelled", label: "Dibatalkan" },
+];
+
 export default function SellerOrders() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const debouncedSearch = useDebounce(search, 300);
 
   const [resiModal, setResiModal] = useState({
@@ -93,13 +104,14 @@ export default function SellerOrders() {
       page,
       limit: 10,
       search: debouncedSearch,
+      status: statusFilter || undefined,
     })
       .then((res) => {
         setOrders(res.data || []);
         setTotalPages(res.pagination?.totalPages || 1);
       })
       .finally(() => setLoading(false));
-  }, [page, debouncedSearch]);
+  }, [page, debouncedSearch, statusFilter]);
 
   useEffect(() => {
     load();
@@ -230,14 +242,47 @@ export default function SellerOrders() {
   };
 
   return (
-    <DashboardLayout role="store" title="Pesanan Toko">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <input
-          className="input-field max-w-sm"
-          placeholder="Cari nomor order / pembeli..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+    <DashboardLayout
+      role="store"
+      title="Pesanan Masuk"
+      subtitle="Kelola pengiriman, buat resi otomatis, cetak label, dan pantau status paket"
+    >
+      <div className="mb-4 space-y-3 rounded-xl border border-gray-200/80 bg-white p-3.5 shadow-sm">
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-gray-100 pb-3">
+          {STATUS_TABS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => {
+                setStatusFilter(t.value);
+                setPage(1);
+              }}
+              className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                statusFilter === t.value
+                  ? "bg-primary-600 text-white"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative max-w-sm">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+          />
+          <input
+            className="input-field !py-2 pl-9 text-xs sm:text-sm"
+            placeholder="Cari nomor order atau nama pembeli..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
       </div>
 
       {loading ? (

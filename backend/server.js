@@ -1235,32 +1235,47 @@ const createAndSendResetOtp = async (userId, phone, name) => {
   return result;
 };
 
+const findActiveUserForReset = async (executor, rawInput) => {
+  const input = String(rawInput || "").trim();
+  if (!input) return { error: "Nomor WhatsApp atau email wajib diisi." };
+
+  if (input.includes("@")) {
+    const [users] = await executor.query(
+      "SELECT id, username, name, email, phone, is_active FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1 LIMIT 2",
+      [input],
+    );
+    return { users };
+  }
+
+  const digitsOnly = input.replace(/\D/g, "");
+  const waNumber = formatWaNumber(input);
+  if (!waNumber || waNumber.length < 10) {
+    return { error: "Format nomor WhatsApp atau email tidak valid." };
+  }
+
+  const [users] = await executor.query(
+    "SELECT id, username, name, email, phone, is_active FROM users WHERE (phone = ? OR phone = ? OR phone = ? OR phone = ?) AND is_active = 1 LIMIT 2",
+    [input, digitsOnly, waNumber, waNumber.replace(/^62/, "0")],
+  );
+  return { users };
+};
+
 app.post("/api/auth/forgot-password", async (req, res) => {
   try {
-    const { phone } = req.body;
-    if (!phone)
-      return res
-        .status(400)
-        .json({ success: false, message: "Nomor WhatsApp wajib diisi." });
-
-    const waNumber = formatWaNumber(phone);
-    if (!waNumber || waNumber.length < 10) {
-      return res.status(400).json({
-        success: false,
-        message: "Format nomor WhatsApp tidak valid.",
-      });
+    const rawInput = String(
+      req.body?.phone || req.body?.email || req.body?.identifier || "",
+    ).trim();
+    const lookup = await findActiveUserForReset(db, rawInput);
+    if (lookup.error) {
+      return res.status(400).json({ success: false, message: lookup.error });
     }
 
-    const [users] = await db.query(
-      "SELECT id, username, name, phone, is_active FROM users WHERE phone = ? OR phone = ? OR phone = ? LIMIT 2",
-      [phone, waNumber, waNumber.replace(/^62/, "0")],
-    );
-
-    if (!users.length || !users[0].is_active || users.length > 1) {
+    const users = lookup.users || [];
+    if (!users.length || users.length > 1 || !users[0].phone) {
       return res.json({
         success: true,
         message:
-          "Jika nomor terdaftar, kode reset password telah dikirim ke WhatsApp.",
+          "Jika akun terdaftar, kode reset password telah dikirim ke WhatsApp.",
       });
     }
 
@@ -1270,7 +1285,7 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     res.json({
       success: true,
       message:
-        "Jika nomor terdaftar, kode reset password telah dikirim ke WhatsApp.",
+        "Jika akun terdaftar, kode reset password telah dikirim ke WhatsApp.",
       data: { phone_hint: u.phone },
     });
   } catch (e) {
@@ -1284,11 +1299,14 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 
 app.post("/api/auth/verify-reset-otp", async (req, res) => {
   try {
-    const { phone, code } = req.body;
-    if (!phone || !code)
+    const rawInput = String(
+      req.body?.phone || req.body?.email || req.body?.identifier || "",
+    ).trim();
+    const { code } = req.body;
+    if (!rawInput || !code)
       return res
         .status(400)
-        .json({ success: false, message: "Nomor dan kode wajib." });
+        .json({ success: false, message: "Nomor/email dan kode wajib diisi." });
 
     const otpCode = String(code).replace(/\D/g, "").trim();
     if (otpCode.length !== 6)
@@ -1296,12 +1314,9 @@ app.post("/api/auth/verify-reset-otp", async (req, res) => {
         .status(400)
         .json({ success: false, message: "Kode harus 6 digit." });
 
-    const waNumber = formatWaNumber(phone);
-    const [users] = await db.query(
-      "SELECT id FROM users WHERE phone = ? OR phone = ? OR phone = ? AND is_active = 1 LIMIT 2",
-      [phone, waNumber, waNumber?.replace(/^62/, "0")],
-    );
-    if (!users.length || users.length > 1)
+    const lookup = await findActiveUserForReset(db, rawInput);
+    const users = lookup.users || [];
+    if (lookup.error || !users.length || users.length > 1)
       return res
         .status(400)
         .json({ success: false, message: "Kode tidak valid." });
@@ -1329,14 +1344,19 @@ app.post("/api/auth/reset-password", async (req, res) => {
   try {
     await conn.beginTransaction();
 
-    const { phone, code, new_password } = req.body;
-    if (!phone || !code || !new_password) {
+    const rawInput = String(
+      req.body?.phone || req.body?.email || req.body?.identifier || "",
+    ).trim();
+    const { code, new_password } = req.body;
+    if (!rawInput || !code || !new_password) {
+      await conn.rollback();
       return res.status(400).json({
         success: false,
-        message: "Nomor, kode, dan password baru wajib diisi.",
+        message: "Nomor/email, kode, dan password baru wajib diisi.",
       });
     }
     if (String(new_password).length < 6) {
+      await conn.rollback();
       return res.status(400).json({
         success: false,
         message: "Password baru minimal 6 karakter.",
@@ -1345,17 +1365,15 @@ app.post("/api/auth/reset-password", async (req, res) => {
 
     const otpCode = String(code).replace(/\D/g, "").trim();
     if (otpCode.length !== 6) {
+      await conn.rollback();
       return res
         .status(400)
         .json({ success: false, message: "Kode harus 6 digit." });
     }
 
-    const waNumber = formatWaNumber(phone);
-    const [users] = await conn.query(
-      "SELECT id FROM users WHERE phone = ? OR phone = ? OR phone = ? AND is_active = 1 LIMIT 2",
-      [phone, waNumber, waNumber?.replace(/^62/, "0")],
-    );
-    if (!users.length || users.length > 1) {
+    const lookup = await findActiveUserForReset(conn, rawInput);
+    const users = lookup.users || [];
+    if (lookup.error || !users.length || users.length > 1) {
       await conn.rollback();
       return res
         .status(400)

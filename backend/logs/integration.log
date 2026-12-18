@@ -142,3 +142,20 @@
 {"timestamp":"2026-12-18T05:40:15.615Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
 {"timestamp":"2026-12-18T05:55:15.678Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
 {"timestamp":"2026-12-18T06:10:15.603Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T06:30:10.502Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T06:45:10.512Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:00:10.530Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:15:10.539Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:30:10.548Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:45:10.557Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T08:00:10.574Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T10:56:07.254Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:08.431Z","level":"INFO","scope":"RAJAONGKIR","message":"GET provinces","meta":{"isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:19.387Z","level":"INFO","scope":"RAJAONGKIR","message":"GET cities","meta":{"provinceId":"2","isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:21.331Z","level":"INFO","scope":"RAJAONGKIR","message":"GET districts","meta":{"cityId":"12","isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:21.337Z","level":"INFO","scope":"RAJAONGKIR","message":"Calculate shipping cost","meta":{"origin":"2373","destination":"12","weight":100,"couriers":["jne","jnt","sicepat"],"destinationType":"city","isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:23.473Z","level":"INFO","scope":"RAJAONGKIR","message":"Calculate shipping cost","meta":{"origin":"2373","destination":"123","weight":100,"couriers":["jne","jnt","sicepat"],"destinationType":"district","isLegacyPro":false}}
+{"timestamp":"2026-12-18T10:56:27.329Z","level":"INFO","scope":"ORDER","message":"Orders created","meta":{"buyer_id":57,"payment_type":"doku_va","stock_deducted_now":false,"idempotencyKey":"[REDACTED]","order_ids":[58],"total":157000}}
+{"timestamp":"2026-12-18T10:56:27.395Z","level":"WARN","scope":"ADDRESS","message":"autoSaveBuyerAddress failed","meta":{"userId":57,"error":"Unknown column 'address_detail' in 'field list'"}}
+{"timestamp":"2026-12-18T10:56:27.564Z","level":"INFO","scope":"DOKU","message":"POST /checkout/v1/payment","meta":{"mode":"sandbox","requestId":"c8d57d3c-9f79-401f-90c2-1566684eca29","invoice":"INV-58-1797591387555"}}
+{"timestamp":"2026-12-18T10:56:28.221Z","level":"INFO","scope":"DOKU","message":"Payment created","meta":{"invoiceNumber":"INV-58-1797591387555","tokenId":"[REDACTED]","expiredDate":"2026-12-18T11:56:27Z","fallbackUsed":false}}

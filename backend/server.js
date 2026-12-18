@@ -375,6 +375,13 @@ const ensureDokuAndShippingSchema = async () => {
     "ALTER TABLE orders ADD COLUMN return_requested TINYINT(1) NOT NULL DEFAULT 0 AFTER return_fee_charged",
     "ALTER TABLE orders ADD COLUMN return_reason TEXT DEFAULT NULL AFTER return_requested",
     "ALTER TABLE orders ADD COLUMN returned_at DATETIME DEFAULT NULL AFTER return_reason",
+    "ALTER TABLE orders ADD COLUMN cancel_requested TINYINT(1) NOT NULL DEFAULT 0 AFTER returned_at",
+    "ALTER TABLE orders ADD COLUMN cancel_request_status ENUM('none', 'pending', 'approved', 'rejected') NOT NULL DEFAULT 'none' AFTER cancel_requested",
+    "ALTER TABLE orders ADD COLUMN cancel_reason TEXT DEFAULT NULL AFTER cancel_request_status",
+    "ALTER TABLE orders ADD COLUMN cancel_admin_note TEXT DEFAULT NULL AFTER cancel_reason",
+    "ALTER TABLE orders ADD COLUMN cancel_requested_at DATETIME DEFAULT NULL AFTER cancel_admin_note",
+    "ALTER TABLE orders ADD COLUMN cancel_resolved_at DATETIME DEFAULT NULL AFTER cancel_requested_at",
+    "ALTER TABLE orders ADD COLUMN cancelled_at DATETIME DEFAULT NULL AFTER cancel_resolved_at",
   ];
   for (const sql of orderColumns) {
     try {
@@ -400,6 +407,29 @@ const ensureDokuAndShippingSchema = async () => {
       if (e.code !== "ER_DUP_KEYNAME") throw e;
     }
   }
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS user_addresses (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      label VARCHAR(60) NOT NULL DEFAULT 'Rumah',
+      recipient_name VARCHAR(120) NOT NULL,
+      recipient_phone VARCHAR(30) NOT NULL,
+      province_id VARCHAR(32) DEFAULT NULL,
+      province_name VARCHAR(120) DEFAULT NULL,
+      city_id VARCHAR(32) DEFAULT NULL,
+      city_name VARCHAR(120) DEFAULT NULL,
+      district_id VARCHAR(32) DEFAULT NULL,
+      district_name VARCHAR(120) DEFAULT NULL,
+      destination_id VARCHAR(32) DEFAULT NULL,
+      destination_label VARCHAR(255) DEFAULT NULL,
+      address_detail TEXT NOT NULL,
+      is_default TINYINT(1) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_user_addresses_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS doku_payments (
@@ -2723,6 +2753,12 @@ app.post(
         shipping_cod,
         destination_id,
         destination_label,
+        province_id,
+        province_name,
+        city_id,
+        city_name,
+        district_id,
+        district_name,
         shipping_options,
       } = req.body;
 
@@ -3055,6 +3091,21 @@ app.post(
           orderIds.map((o) => autoGenerateShipmentForOrder(o.id, "balance_paid")),
         ).catch(() => {});
       }
+
+      // Auto-simpan alamat pembeli (maks 3 alamat, tidak duplikat)
+      autoSaveBuyerAddress(req.user.id, {
+        recipient_name,
+        recipient_phone,
+        address_detail: shipping_address,
+        province_id,
+        province_name,
+        city_id,
+        city_name,
+        district_id,
+        district_name,
+        destination_id,
+        destination_label,
+      }).catch(() => {});
 
       res.status(201).json({
         success: true,
@@ -3494,7 +3545,12 @@ const getOrdersHandler = async (req, res, roleFilter) => {
     cq += " AND o.seller_id = ?";
     p.push(req.user.id);
   }
-  if (status) {
+  if (status === "cancel_requested") {
+    q +=
+      " AND o.cancel_requested = 1 AND o.cancel_request_status = 'pending' AND o.status NOT IN ('cancelled', 'completed', 'returned')";
+    cq +=
+      " AND o.cancel_requested = 1 AND o.cancel_request_status = 'pending' AND o.status NOT IN ('cancelled', 'completed', 'returned')";
+  } else if (status) {
     q += " AND o.status = ?";
     cq += " AND o.status = ?";
     p.push(status);
@@ -3701,6 +3757,648 @@ app.patch(
         success: true,
         message: "Status order diperbarui.",
         ...(komerceCancelStatus ? { komerce_cancel: komerceCancelStatus } : {}),
+      });
+    } catch (e) {
+      await conn.rollback();
+      res.status(500).json({ success: false, message: e.message });
+    } finally {
+      conn.release();
+    }
+  },
+);
+
+// ============ USER SAVED ADDRESSES (MAX 3 + AUTO-SAVE) ============
+
+const autoSaveBuyerAddress = async (userId, data) => {
+  try {
+    const recipientName = String(data?.recipient_name || "").trim();
+    const recipientPhone = String(data?.recipient_phone || "").trim();
+    const addressDetail = String(data?.address_detail || "").trim();
+    const destinationId = data?.destination_id
+      ? String(data.destination_id).trim()
+      : null;
+    if (!userId || !recipientName || !recipientPhone || !addressDetail) return;
+
+    const [existing] = await db.query(
+      "SELECT id, destination_id, address_detail, is_default FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id ASC",
+      [userId],
+    );
+
+    const normDetail = addressDetail.toLowerCase().replace(/\s+/g, " ");
+    const duplicate = existing.find(
+      (a) =>
+        String(a.destination_id || "") === String(destinationId || "") &&
+        String(a.address_detail || "")
+          .toLowerCase()
+          .replace(/\s+/g, " ") === normDetail,
+    );
+    if (duplicate) return;
+    if (existing.length >= 3) return;
+
+    const isDefault = existing.length === 0 ? 1 : 0;
+    const defaultLabel =
+      existing.length === 0 ? "Rumah" : `Alamat ${existing.length + 1}`;
+
+    await db.query(
+      `INSERT INTO user_addresses (
+        user_id, label, recipient_name, recipient_phone,
+        province_id, province_name, city_id, city_name,
+        district_id, district_name, destination_id, destination_label,
+        address_detail, is_default
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        userId,
+        defaultLabel,
+        recipientName.slice(0, 120),
+        recipientPhone.slice(0, 30),
+        data.province_id ? String(data.province_id) : null,
+        data.province_name ? String(data.province_name).slice(0, 120) : null,
+        data.city_id ? String(data.city_id) : null,
+        data.city_name ? String(data.city_name).slice(0, 120) : null,
+        data.district_id ? String(data.district_id) : null,
+        data.district_name ? String(data.district_name).slice(0, 120) : null,
+        destinationId,
+        data.destination_label
+          ? String(data.destination_label).slice(0, 255)
+          : null,
+        addressDetail,
+        isDefault,
+      ],
+    );
+  } catch (err) {
+    logger.warn("ADDRESS", "autoSaveBuyerAddress failed", {
+      userId,
+      error: err.message,
+    });
+  }
+};
+
+app.get("/api/addresses", authenticateToken, async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      "SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, updated_at DESC, id DESC",
+      [req.user.id],
+    );
+    res.json({ success: true, data: rows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+app.post("/api/addresses", authenticateToken, async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const {
+      label,
+      recipient_name,
+      recipient_phone,
+      province_id,
+      province_name,
+      city_id,
+      city_name,
+      district_id,
+      district_name,
+      destination_id,
+      destination_label,
+      address_detail,
+      is_default,
+    } = req.body;
+
+    if (
+      !String(recipient_name || "").trim() ||
+      !String(recipient_phone || "").trim() ||
+      !String(address_detail || "").trim() ||
+      !String(destination_id || city_id || "").trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Nama penerima, nomor HP, wilayah, dan alamat lengkap wajib diisi.",
+      });
+    }
+
+    await conn.beginTransaction();
+    const [existing] = await conn.query(
+      "SELECT id FROM user_addresses WHERE user_id = ? FOR UPDATE",
+      [req.user.id],
+    );
+    if (existing.length >= 3) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message:
+          "Maksimal 3 alamat tersimpan. Hapus salah satu alamat terlebih dahulu.",
+      });
+    }
+
+    const makeDefault = existing.length === 0 || Boolean(is_default);
+    if (makeDefault) {
+      await conn.query(
+        "UPDATE user_addresses SET is_default = 0 WHERE user_id = ?",
+        [req.user.id],
+      );
+    }
+
+    const [ins] = await conn.query(
+      `INSERT INTO user_addresses (
+        user_id, label, recipient_name, recipient_phone,
+        province_id, province_name, city_id, city_name,
+        district_id, district_name, destination_id, destination_label,
+        address_detail, is_default
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.user.id,
+        String(label || "Rumah").trim().slice(0, 60) || "Rumah",
+        String(recipient_name).trim().slice(0, 120),
+        String(recipient_phone).trim().slice(0, 30),
+        province_id ? String(province_id) : null,
+        province_name ? String(province_name).slice(0, 120) : null,
+        city_id ? String(city_id) : null,
+        city_name ? String(city_name).slice(0, 120) : null,
+        district_id ? String(district_id) : null,
+        district_name ? String(district_name).slice(0, 120) : null,
+        String(destination_id || district_id || city_id),
+        destination_label ? String(destination_label).slice(0, 255) : null,
+        String(address_detail).trim(),
+        makeDefault ? 1 : 0,
+      ],
+    );
+
+    await conn.commit();
+    const [[saved]] = await db.query(
+      "SELECT * FROM user_addresses WHERE id = ?",
+      [ins.insertId],
+    );
+    res
+      .status(201)
+      .json({ success: true, message: "Alamat berhasil disimpan.", data: saved });
+  } catch (e) {
+    await conn.rollback();
+    res.status(500).json({ success: false, message: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.put("/api/addresses/:id", authenticateToken, async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const addrId = parseInt(req.params.id, 10);
+    const {
+      label,
+      recipient_name,
+      recipient_phone,
+      province_id,
+      province_name,
+      city_id,
+      city_name,
+      district_id,
+      district_name,
+      destination_id,
+      destination_label,
+      address_detail,
+      is_default,
+    } = req.body;
+
+    await conn.beginTransaction();
+    const [[existing]] = await conn.query(
+      "SELECT * FROM user_addresses WHERE id = ? AND user_id = ? FOR UPDATE",
+      [addrId, req.user.id],
+    );
+    if (!existing) {
+      await conn.rollback();
+      return res
+        .status(404)
+        .json({ success: false, message: "Alamat tidak ditemukan." });
+    }
+
+    if (is_default) {
+      await conn.query(
+        "UPDATE user_addresses SET is_default = 0 WHERE user_id = ?",
+        [req.user.id],
+      );
+    }
+
+    await conn.query(
+      `UPDATE user_addresses SET
+        label = ?, recipient_name = ?, recipient_phone = ?,
+        province_id = ?, province_name = ?, city_id = ?, city_name = ?,
+        district_id = ?, district_name = ?, destination_id = ?, destination_label = ?,
+        address_detail = ?, is_default = ?
+       WHERE id = ? AND user_id = ?`,
+      [
+        String(label || existing.label || "Rumah").trim().slice(0, 60),
+        String(recipient_name || existing.recipient_name).trim().slice(0, 120),
+        String(recipient_phone || existing.recipient_phone).trim().slice(0, 30),
+        province_id !== undefined ? province_id : existing.province_id,
+        province_name !== undefined ? province_name : existing.province_name,
+        city_id !== undefined ? city_id : existing.city_id,
+        city_name !== undefined ? city_name : existing.city_name,
+        district_id !== undefined ? district_id : existing.district_id,
+        district_name !== undefined ? district_name : existing.district_name,
+        destination_id !== undefined ? destination_id : existing.destination_id,
+        destination_label !== undefined
+          ? destination_label
+          : existing.destination_label,
+        String(address_detail || existing.address_detail).trim(),
+        is_default !== undefined ? (is_default ? 1 : 0) : existing.is_default,
+        addrId,
+        req.user.id,
+      ],
+    );
+
+    await conn.commit();
+    const [[updated]] = await db.query(
+      "SELECT * FROM user_addresses WHERE id = ?",
+      [addrId],
+    );
+    res.json({
+      success: true,
+      message: "Alamat berhasil diperbarui.",
+      data: updated,
+    });
+  } catch (e) {
+    await conn.rollback();
+    res.status(500).json({ success: false, message: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.patch("/api/addresses/:id/default", authenticateToken, async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const addrId = parseInt(req.params.id, 10);
+    await conn.beginTransaction();
+    const [[existing]] = await conn.query(
+      "SELECT id FROM user_addresses WHERE id = ? AND user_id = ? FOR UPDATE",
+      [addrId, req.user.id],
+    );
+    if (!existing) {
+      await conn.rollback();
+      return res
+        .status(404)
+        .json({ success: false, message: "Alamat tidak ditemukan." });
+    }
+    await conn.query(
+      "UPDATE user_addresses SET is_default = 0 WHERE user_id = ?",
+      [req.user.id],
+    );
+    await conn.query(
+      "UPDATE user_addresses SET is_default = 1 WHERE id = ? AND user_id = ?",
+      [addrId, req.user.id],
+    );
+    await conn.commit();
+    res.json({ success: true, message: "Alamat utama diperbarui." });
+  } catch (e) {
+    await conn.rollback();
+    res.status(500).json({ success: false, message: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.delete("/api/addresses/:id", authenticateToken, async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    const addrId = parseInt(req.params.id, 10);
+    await conn.beginTransaction();
+    const [[existing]] = await conn.query(
+      "SELECT id, is_default FROM user_addresses WHERE id = ? AND user_id = ? FOR UPDATE",
+      [addrId, req.user.id],
+    );
+    if (!existing) {
+      await conn.rollback();
+      return res
+        .status(404)
+        .json({ success: false, message: "Alamat tidak ditemukan." });
+    }
+    await conn.query(
+      "DELETE FROM user_addresses WHERE id = ? AND user_id = ?",
+      [addrId, req.user.id],
+    );
+    if (existing.is_default) {
+      const [rest] = await conn.query(
+        "SELECT id FROM user_addresses WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1",
+        [req.user.id],
+      );
+      if (rest.length) {
+        await conn.query(
+          "UPDATE user_addresses SET is_default = 1 WHERE id = ?",
+          [rest[0].id],
+        );
+      }
+    }
+    await conn.commit();
+    res.json({ success: true, message: "Alamat dihapus." });
+  } catch (e) {
+    await conn.rollback();
+    res.status(500).json({ success: false, message: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// ============ BUYER CANCEL ORDER & ADMIN CANCEL APPROVAL ============
+
+app.post(
+  "/api/orders/:id/cancel",
+  authenticateToken,
+  authorizeRoles(...MEMBER_ROLES),
+  async (req, res) => {
+    const conn = await db.getConnection();
+    try {
+      const reason = String(req.body?.reason || "Dibatalkan oleh pembeli")
+        .trim()
+        .slice(0, 500);
+
+      await conn.beginTransaction();
+      const [orders] = await conn.query(
+        "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+        [req.params.id],
+      );
+      if (!orders.length) {
+        await conn.rollback();
+        return res
+          .status(404)
+          .json({ success: false, message: "Pesanan tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (order.buyer_id !== req.user.id) {
+        await conn.rollback();
+        return res
+          .status(403)
+          .json({ success: false, message: "Akses ditolak." });
+      }
+      if (
+        ["shipped", "delivered", "completed", "cancelled", "returned"].includes(
+          order.status,
+        )
+      ) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message:
+            "Pesanan yang sudah dikirim, selesai, atau dibatalkan tidak dapat dibatalkan.",
+        });
+      }
+      if (
+        order.cancel_requested &&
+        order.cancel_request_status === "pending"
+      ) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message:
+            "Pengajuan pembatalan sudah dikirim dan sedang menunggu persetujuan admin.",
+        });
+      }
+
+      const isDokuPaid =
+        String(order.payment_type || "").startsWith("doku") &&
+        order.payment_status === "paid";
+      const needsAdminApproval = isDokuPaid || order.status === "processing";
+
+      if (needsAdminApproval) {
+        await conn.query(
+          `UPDATE orders
+           SET cancel_requested = 1,
+               cancel_request_status = 'pending',
+               cancel_reason = ?,
+               cancel_requested_at = NOW(),
+               cancel_admin_note = NULL
+           WHERE id = ?`,
+          [reason, order.id],
+        );
+        await conn.commit();
+        return res.json({
+          success: true,
+          mode: "requested",
+          message:
+            "Pengajuan pembatalan berhasil dikirim. Admin akan meninjau & menyetujui pengembalian dana serta stok secara otomatis.",
+        });
+      }
+
+      // Direct cancel: status masih pending & belum dibayar via DOKU
+      if (order.stock_deducted) {
+        await restockOrderStock(
+          conn,
+          order,
+          `Cancel Pembeli ${order.order_number}`,
+        );
+      }
+      if (
+        order.payment_type === "balance" &&
+        parseFloat(order.balance_used) > 0
+      ) {
+        const [refundClaim] = await conn.query(
+          "UPDATE orders SET balance_used = 0 WHERE id = ? AND balance_used > 0",
+          [order.id],
+        );
+        if (refundClaim.affectedRows) {
+          await recordBalance(
+            conn,
+            order.buyer_id,
+            "refund",
+            parseFloat(order.balance_used),
+            order.order_number,
+            `Refund pembatalan ${order.order_number}`,
+          );
+        }
+      }
+
+      await conn.query(
+        `UPDATE orders
+         SET status = 'cancelled',
+             cancelled_at = NOW(),
+             cancel_reason = ?,
+             cancel_requested = 0,
+             cancel_request_status = 'none'
+         WHERE id = ?`,
+        [reason, order.id],
+      );
+      await conn.commit();
+
+      if (order.komerce_order_no && komerceDeliveryService.isConfigured()) {
+        komerceDeliveryService
+          .cancelOrder(order.komerce_order_no)
+          .catch((err) => {
+            logger.warn("KOMERCE_DELIVERY", "Auto cancel Komerce failed", {
+              order_id: order.id,
+              error: err.message,
+            });
+          });
+      }
+
+      res.json({
+        success: true,
+        mode: "cancelled",
+        message: "Pesanan berhasil dibatalkan dan stok telah dikembalikan.",
+      });
+    } catch (e) {
+      await conn.rollback();
+      res.status(500).json({ success: false, message: e.message });
+    } finally {
+      conn.release();
+    }
+  },
+);
+
+app.post(
+  "/api/admin/orders/:id/approve-cancel",
+  authenticateToken,
+  authorizeRoles("admin"),
+  async (req, res) => {
+    const conn = await db.getConnection();
+    try {
+      const adminNote = String(req.body?.admin_note || "Disetujui oleh admin")
+        .trim()
+        .slice(0, 500);
+      const refundToBalance = req.body?.refund_to_balance !== false;
+
+      await conn.beginTransaction();
+      const [orders] = await conn.query(
+        "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+        [req.params.id],
+      );
+      if (!orders.length) {
+        await conn.rollback();
+        return res
+          .status(404)
+          .json({ success: false, message: "Pesanan tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (["cancelled", "completed", "returned"].includes(order.status)) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Pesanan ini sudah tidak dapat dibatalkan.",
+        });
+      }
+
+      // Kembalikan stok otomatis (aman dari double-restock karena cek stock_deducted)
+      if (order.stock_deducted) {
+        await restockOrderStock(
+          conn,
+          order,
+          `Approve Cancel ${order.order_number}`,
+        );
+      }
+
+      let refundedAmount = 0;
+      if (
+        order.payment_type === "balance" &&
+        parseFloat(order.balance_used) > 0
+      ) {
+        const [refundClaim] = await conn.query(
+          "UPDATE orders SET balance_used = 0 WHERE id = ? AND balance_used > 0",
+          [order.id],
+        );
+        if (refundClaim.affectedRows) {
+          refundedAmount = parseFloat(order.balance_used);
+          await recordBalance(
+            conn,
+            order.buyer_id,
+            "refund",
+            refundedAmount,
+            order.order_number,
+            `Refund pembatalan ${order.order_number}`,
+          );
+        }
+      } else if (
+        refundToBalance &&
+        order.payment_status === "paid" &&
+        order.payment_type !== "cod"
+      ) {
+        refundedAmount = parseFloat(order.total_amount) || 0;
+        if (refundedAmount > 0) {
+          await recordBalance(
+            conn,
+            order.buyer_id,
+            "refund",
+            refundedAmount,
+            order.order_number,
+            `Refund DOKU pembatalan ${order.order_number}`,
+          );
+        }
+      }
+
+      await conn.query(
+        `UPDATE orders
+         SET status = 'cancelled',
+             cancelled_at = NOW(),
+             cancel_requested = 0,
+             cancel_request_status = 'approved',
+             cancel_admin_note = ?,
+             cancel_resolved_at = NOW()
+         WHERE id = ?`,
+        [adminNote, order.id],
+      );
+      await conn.commit();
+
+      if (order.komerce_order_no && komerceDeliveryService.isConfigured()) {
+        komerceDeliveryService
+          .cancelOrder(order.komerce_order_no)
+          .catch((err) => {
+            logger.warn("KOMERCE_DELIVERY", "Admin approve-cancel Komerce failed", {
+              order_id: order.id,
+              error: err.message,
+            });
+          });
+      }
+
+      res.json({
+        success: true,
+        message:
+          refundedAmount > 0
+            ? `Pembatalan disetujui. Stok kembali otomatis & dana Rp ${Math.round(refundedAmount).toLocaleString("id-ID")} dikembalikan ke saldo pembeli.`
+            : "Pembatalan disetujui & stok telah dikembalikan otomatis.",
+      });
+    } catch (e) {
+      await conn.rollback();
+      res.status(500).json({ success: false, message: e.message });
+    } finally {
+      conn.release();
+    }
+  },
+);
+
+app.post(
+  "/api/admin/orders/:id/reject-cancel",
+  authenticateToken,
+  authorizeRoles("admin"),
+  async (req, res) => {
+    const conn = await db.getConnection();
+    try {
+      const adminNote = String(
+        req.body?.admin_note || "Pengajuan pembatalan ditolak oleh admin",
+      )
+        .trim()
+        .slice(0, 500);
+
+      await conn.beginTransaction();
+      const [orders] = await conn.query(
+        "SELECT id, status FROM orders WHERE id = ? FOR UPDATE",
+        [req.params.id],
+      );
+      if (!orders.length) {
+        await conn.rollback();
+        return res
+          .status(404)
+          .json({ success: false, message: "Pesanan tidak ditemukan." });
+      }
+      await conn.query(
+        `UPDATE orders
+         SET cancel_requested = 0,
+             cancel_request_status = 'rejected',
+             cancel_admin_note = ?,
+             cancel_resolved_at = NOW()
+         WHERE id = ?`,
+        [adminNote, req.params.id],
+      );
+      await conn.commit();
+      res.json({
+        success: true,
+        message: "Pengajuan pembatalan ditolak. Pesanan tetap dilanjutkan.",
       });
     } catch (e) {
       await conn.rollback();

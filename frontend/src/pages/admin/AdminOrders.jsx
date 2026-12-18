@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Search, Truck, RotateCcw, Loader2 } from 'lucide-react';
+import { Search, Truck, RotateCcw, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
 import { get, patch, post } from '../../utils/request';
 import { API_ENDPOINTS } from '../../utils/endpoints';
 import { formatCurrency, formatDate } from '../../utils/api';
@@ -12,6 +12,7 @@ import Modal from '../../components/ui/Modal';
 
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
+  { value: 'cancel_requested', label: 'Pengajuan Batal' },
   { value: 'pending', label: 'Menunggu' },
   { value: 'processing', label: 'Diproses' },
   { value: 'shipped', label: 'Dikirim' },
@@ -56,6 +57,77 @@ export default function AdminOrders() {
     refund_buyer: true,
     submitting: false,
   });
+
+  const [cancelReviewModal, setCancelReviewModal] = useState({
+    open: false,
+    order: null,
+    admin_note: '',
+    refund_to_balance: true,
+    submitting: false,
+  });
+
+  const openCancelReviewModal = (order) => {
+    setCancelReviewModal({
+      open: true,
+      order,
+      admin_note: '',
+      refund_to_balance: true,
+      submitting: false,
+    });
+  };
+
+  const handleApproveCancel = async () => {
+    if (!cancelReviewModal.order) return;
+    setCancelReviewModal((m) => ({ ...m, submitting: true }));
+    try {
+      const res = await post(
+        API_ENDPOINTS.ADMIN.APPROVE_CANCEL(cancelReviewModal.order.id),
+        {
+          admin_note: cancelReviewModal.admin_note || 'Disetujui oleh admin',
+          refund_to_balance: cancelReviewModal.refund_to_balance,
+        },
+      );
+      toast.success(res.message || 'Pembatalan disetujui & stok kembali otomatis.');
+      setCancelReviewModal({
+        open: false,
+        order: null,
+        admin_note: '',
+        refund_to_balance: true,
+        submitting: false,
+      });
+      loadOrders();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyetujui pembatalan.');
+      setCancelReviewModal((m) => ({ ...m, submitting: false }));
+    }
+  };
+
+  const handleRejectCancel = async () => {
+    if (!cancelReviewModal.order) return;
+    setCancelReviewModal((m) => ({ ...m, submitting: true }));
+    try {
+      const res = await post(
+        API_ENDPOINTS.ADMIN.REJECT_CANCEL(cancelReviewModal.order.id),
+        {
+          admin_note:
+            cancelReviewModal.admin_note ||
+            'Pengajuan pembatalan ditolak oleh admin',
+        },
+      );
+      toast.success(res.message || 'Pengajuan pembatalan ditolak.');
+      setCancelReviewModal({
+        open: false,
+        order: null,
+        admin_note: '',
+        refund_to_balance: true,
+        submitting: false,
+      });
+      loadOrders();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menolak pembatalan.');
+      setCancelReviewModal((m) => ({ ...m, submitting: false }));
+    }
+  };
 
   const loadOrders = () => {
     setLoading(true);
@@ -204,6 +276,13 @@ export default function AdminOrders() {
                             Pengajuan Retur: {o.return_reason || 'Cek'}
                           </span>
                         )}
+                        {Boolean(o.cancel_requested) &&
+                          o.cancel_request_status === 'pending' &&
+                          o.status !== 'cancelled' && (
+                            <span className="mt-1 inline-block rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              Pengajuan Batal: {o.cancel_reason || 'Menunggu approve'}
+                            </span>
+                          )}
                       </td>
                       <td className="px-4 py-3.5">
                         <p className="font-medium text-gray-900">{o.buyer_name}</p>
@@ -288,6 +367,19 @@ export default function AdminOrders() {
                             </select>
                           )}
 
+                          {Boolean(o.cancel_requested) &&
+                            o.cancel_request_status === 'pending' &&
+                            !locked && (
+                              <button
+                                type="button"
+                                onClick={() => openCancelReviewModal(o)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+                                title="Tinjau pengajuan pembatalan pembeli"
+                              >
+                                <XCircle size={12} /> Tinjau Batal
+                              </button>
+                            )}
+
                           {canReturn && (
                             <button
                               type="button"
@@ -318,6 +410,100 @@ export default function AdminOrders() {
           )}
         </>
       )}
+
+      {/* Modal Tinjau Pengajuan Batal */}
+      <Modal
+        open={cancelReviewModal.open}
+        onClose={() => setCancelReviewModal((m) => ({ ...m, open: false }))}
+        title={`Tinjau Pengajuan Batal — ${cancelReviewModal.order?.order_number || ''}`}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            <p className="font-semibold">
+              Pembeli: {cancelReviewModal.order?.buyer_name} → Toko:{' '}
+              {cancelReviewModal.order?.seller_name}
+            </p>
+            <p className="mt-1">
+              Alasan pembeli:{' '}
+              <strong>{cancelReviewModal.order?.cancel_reason || '-'}</strong>
+            </p>
+            <p className="mt-1">
+              Total:{' '}
+              <strong>
+                {formatCurrency(cancelReviewModal.order?.total_amount || 0)}
+              </strong>{' '}
+              ({String(cancelReviewModal.order?.payment_type || '').toUpperCase()}{' '}
+              • {cancelReviewModal.order?.payment_status})
+            </p>
+          </div>
+
+          {cancelReviewModal.order?.payment_status === 'paid' &&
+            cancelReviewModal.order?.payment_type !== 'cod' && (
+              <label className="flex items-start gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={cancelReviewModal.refund_to_balance}
+                  onChange={(e) =>
+                    setCancelReviewModal((m) => ({
+                      ...m,
+                      refund_to_balance: e.target.checked,
+                    }))
+                  }
+                  className="mt-0.5 accent-primary-600"
+                />
+                <span>
+                  Kembalikan dana ({formatCurrency(cancelReviewModal.order?.total_amount || 0)})
+                  otomatis ke <strong>Saldo Pembeli</strong> (hapus centang jika refund ditransfer manual)
+                </span>
+              </label>
+            )}
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Catatan Admin (Opsional)
+            </label>
+            <input
+              className="input-field"
+              placeholder="Contoh: Disetujui, stok kembali & dana masuk saldo"
+              value={cancelReviewModal.admin_note}
+              onChange={(e) =>
+                setCancelReviewModal((m) => ({
+                  ...m,
+                  admin_note: e.target.value,
+                }))
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={cancelReviewModal.submitting}
+              onClick={handleRejectCancel}
+              className="btn-secondary !border-gray-300 text-xs"
+            >
+              Tolak Batal
+            </button>
+            <button
+              type="button"
+              disabled={cancelReviewModal.submitting}
+              onClick={handleApproveCancel}
+              className="btn-primary !bg-emerald-600 text-xs hover:!bg-emerald-700"
+            >
+              {cancelReviewModal.submitting ? (
+                <>
+                  <Loader2 className="animate-spin" size={14} /> Memproses...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={14} /> Setujui Batal &amp; Kembalikan Stok
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Modal Proses Return / RTS */}
       <Modal

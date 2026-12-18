@@ -17,3 +17,10 @@
 {"timestamp":"2026-12-18T05:40:15.615Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
 {"timestamp":"2026-12-18T05:55:15.678Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
 {"timestamp":"2026-12-18T06:10:15.603Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T06:30:10.502Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T06:45:10.512Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:00:10.530Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:15:10.539Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:30:10.548Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T07:45:10.557Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}
+{"timestamp":"2026-12-18T08:00:10.574Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"syncActiveKomerceShipments failed","meta":{"error":"Unknown column 'updated_at' in 'order clause'"}}

@@ -17,6 +17,7 @@ import {
   Search,
   CheckCircle2,
   RotateCcw,
+  XCircle,
 } from "lucide-react";
 import { get, post, patch } from "../../utils/request";
 import { API_ENDPOINTS } from "../../utils/endpoints";
@@ -54,6 +55,14 @@ const RETURN_REASONS = [
   "Barang tidak sesuai deskripsi",
   "Pengiriman gagal / paket bermasalah",
   "Pembeli berubah pikiran",
+];
+
+const CANCEL_REASONS = [
+  "Berubah pikiran",
+  "Salah pilih produk / varian",
+  "Ingin ubah alamat pengiriman",
+  "Ingin ubah metode pembayaran / kurir",
+  "Lainnya",
 ];
 
 const paymentStatusBadge = {
@@ -194,6 +203,44 @@ export default function BuyerOrders() {
     submitting: false,
   });
 
+  const [cancelModal, setCancelModal] = useState({
+    open: false,
+    order: null,
+    reason: CANCEL_REASONS[0],
+    detail: "",
+    submitting: false,
+  });
+
+  const handleSubmitCancel = async (e) => {
+    e.preventDefault();
+    if (!cancelModal.order) return;
+    setCancelModal((m) => ({ ...m, submitting: true }));
+    try {
+      const fullReason = cancelModal.detail.trim()
+        ? `${cancelModal.reason} — ${cancelModal.detail.trim()}`
+        : cancelModal.reason;
+      const res = await post(
+        API_ENDPOINTS.ORDERS.CANCEL(cancelModal.order.id),
+        { reason: fullReason },
+      );
+      toast.success(res.message || "Pembatalan diproses.");
+      setCancelModal({
+        open: false,
+        order: null,
+        reason: CANCEL_REASONS[0],
+        detail: "",
+        submitting: false,
+      });
+      loadOrders();
+      if (selectedOrder?.id === cancelModal.order.id) {
+        openDetail(cancelModal.order.id);
+      }
+    } catch (err) {
+      toast.error(err.message || "Gagal membatalkan pesanan.");
+      setCancelModal((m) => ({ ...m, submitting: false }));
+    }
+  };
+
   const handleSubmitReturnRequest = async (e) => {
     e.preventDefault();
     if (!returnModal.order) return;
@@ -323,6 +370,13 @@ export default function BuyerOrders() {
                         >
                           {statusLabels[o.status] || o.status}
                         </span>
+                        {Boolean(o.cancel_requested) &&
+                          o.cancel_request_status === "pending" &&
+                          o.status !== "cancelled" && (
+                            <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                              Pengajuan Batal (Menunggu Admin)
+                            </span>
+                          )}
                       </div>
                     </div>
 
@@ -368,6 +422,15 @@ export default function BuyerOrders() {
                             </button>
                           </div>
                         )}
+                        {o.cancel_request_status === "rejected" &&
+                          o.status !== "cancelled" && (
+                            <p className="text-xs font-medium text-amber-700">
+                              Pengajuan batal ditolak admin
+                              {o.cancel_admin_note
+                                ? `: ${o.cancel_admin_note}`
+                                : "."}
+                            </p>
+                          )}
                       </div>
 
                       <div className="text-right">
@@ -399,6 +462,32 @@ export default function BuyerOrders() {
                       </div>
 
                       <div className="flex flex-wrap gap-2">
+                        {["pending", "processing"].includes(o.status) &&
+                          !(
+                            Boolean(o.cancel_requested) &&
+                            o.cancel_request_status === "pending"
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCancelModal({
+                                  open: true,
+                                  order: o,
+                                  reason: CANCEL_REASONS[0],
+                                  detail: "",
+                                  submitting: false,
+                                })
+                              }
+                              className="btn-secondary !border-red-200 !py-2 text-xs !text-red-700 hover:!bg-red-50"
+                            >
+                              <XCircle size={13} />
+                              {(isDoku && o.payment_status === "paid") ||
+                              o.status === "processing"
+                                ? "Ajukan Batal"
+                                : "Batalkan Pesanan"}
+                            </button>
+                          )}
+
                         {["shipped", "delivered"].includes(o.status) &&
                           (o.return_requested ? (
                             <span className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
@@ -888,6 +977,100 @@ export default function BuyerOrders() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      {/* Modal Batalkan / Ajukan Pembatalan Pesanan */}
+      <Modal
+        open={cancelModal.open}
+        onClose={() => setCancelModal((m) => ({ ...m, open: false }))}
+        title={
+          (String(cancelModal.order?.payment_type || "").startsWith("doku") &&
+            cancelModal.order?.payment_status === "paid") ||
+          cancelModal.order?.status === "processing"
+            ? `Ajukan Pembatalan — ${cancelModal.order?.order_number || ""}`
+            : `Batalkan Pesanan — ${cancelModal.order?.order_number || ""}`
+        }
+        size="sm"
+      >
+        <form onSubmit={handleSubmitCancel} className="space-y-4">
+          {(String(cancelModal.order?.payment_type || "").startsWith("doku") &&
+            cancelModal.order?.payment_status === "paid") ||
+          cancelModal.order?.status === "processing" ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              Pesanan ini sudah dibayar / masuk tahap proses. Pembatalan akan
+              dikirim sebagai <strong>Pengajuan Batal</strong> ke Admin. Setelah
+              disetujui, stok akan kembali otomatis dan dana Anda dikembalikan.
+            </div>
+          ) : (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              Pesanan belum diproses dan akan <strong>langsung dibatalkan</strong>
+              . Stok produk akan otomatis dikembalikan.
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Alasan Pembatalan *
+            </label>
+            <select
+              className="input-field"
+              value={cancelModal.reason}
+              onChange={(e) =>
+                setCancelModal((m) => ({ ...m, reason: e.target.value }))
+              }
+            >
+              {CANCEL_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Catatan Tambahan (Opsional)
+            </label>
+            <textarea
+              rows={2}
+              className="input-field"
+              placeholder="Tuliskan keterangan tambahan bila perlu..."
+              value={cancelModal.detail}
+              onChange={(e) =>
+                setCancelModal((m) => ({ ...m, detail: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCancelModal((m) => ({ ...m, open: false }))}
+              className="btn-secondary"
+            >
+              Kembali
+            </button>
+            <button
+              type="submit"
+              disabled={cancelModal.submitting}
+              className="btn-primary !bg-red-600 hover:!bg-red-700"
+            >
+              {cancelModal.submitting ? (
+                <>
+                  <Loader2 className="animate-spin" size={14} /> Memproses...
+                </>
+              ) : (String(cancelModal.order?.payment_type || "").startsWith(
+                  "doku",
+                ) &&
+                  cancelModal.order?.payment_status === "paid") ||
+                cancelModal.order?.status === "processing" ? (
+                "Kirim Pengajuan Batal"
+              ) : (
+                "Ya, Batalkan Pesanan"
+              )}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <Footer />

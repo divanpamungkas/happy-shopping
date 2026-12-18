@@ -16,8 +16,12 @@ import {
   Package,
   Store,
   AlertCircle,
+  Star,
+  Trash2,
+  BookmarkCheck,
+  Home,
 } from "lucide-react";
-import { get, post } from "../utils/request";
+import { get, post, patch, del } from "../utils/request";
 import { API_ENDPOINTS } from "../utils/endpoints";
 import { assetUrl, formatCurrency } from "../utils/api";
 import { useCart } from "../context/CartContext";
@@ -68,6 +72,14 @@ export default function Checkout() {
     districts: false,
   });
 
+  // Alamat tersimpan (maks 3 + alamat utama + auto-fill & auto-hitung ongkir)
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [loadingAddresses, setLoadingAddresses] = useState(false);
+  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [savedRegion, setSavedRegion] = useState(null);
+  const [addressLabel, setAddressLabel] = useState("Rumah");
+  const [savingAddress, setSavingAddress] = useState(false);
+
   const [courierFilter, setCourierFilter] = useState("all");
   const [shippingServices, setShippingServices] = useState({});
   const [shippingOptions, setShippingOptions] = useState({});
@@ -91,27 +103,170 @@ export default function Checkout() {
 
   const sellerIds = useMemo(() => Object.keys(sellerGroups), [sellerGroups]);
 
-  const destinationId =
-    selectedDistrict || (districts.length === 0 ? selectedCity : "");
-  const destinationType = selectedDistrict ? "district" : "city";
+  const destinationId = savedRegion
+    ? savedRegion.destination_id
+    : selectedDistrict || (districts.length === 0 ? selectedCity : "");
+  const destinationType = savedRegion
+    ? savedRegion.destination_type
+    : selectedDistrict
+      ? "district"
+      : "city";
+
+  const selectedProvinceName = useMemo(
+    () =>
+      provinces.find((p) => String(p.id) === String(selectedProvince))?.name ||
+      "",
+    [provinces, selectedProvince],
+  );
+  const selectedCityName = useMemo(
+    () => cities.find((c) => String(c.id) === String(selectedCity))?.name || "",
+    [cities, selectedCity],
+  );
+  const selectedDistrictName = useMemo(
+    () =>
+      districts.find((d) => String(d.id) === String(selectedDistrict))?.name ||
+      "",
+    [districts, selectedDistrict],
+  );
 
   const destinationLabel = useMemo(() => {
-    const prov = provinces.find(
-      (p) => String(p.id) === String(selectedProvince),
-    )?.name;
-    const city = cities.find((c) => String(c.id) === String(selectedCity))?.name;
-    const dist = districts.find(
-      (d) => String(d.id) === String(selectedDistrict),
-    )?.name;
-    return [dist, city, prov].filter(Boolean).join(", ");
+    if (savedRegion?.destination_label) return savedRegion.destination_label;
+    return [selectedDistrictName, selectedCityName, selectedProvinceName]
+      .filter(Boolean)
+      .join(", ");
   }, [
-    provinces,
-    cities,
-    districts,
-    selectedProvince,
-    selectedCity,
-    selectedDistrict,
+    savedRegion,
+    selectedProvinceName,
+    selectedCityName,
+    selectedDistrictName,
   ]);
+
+  const applySavedAddress = (addr) => {
+    setSelectedAddressId(addr.id);
+    setForm((f) => ({
+      ...f,
+      recipient_name: addr.recipient_name || "",
+      recipient_phone: addr.recipient_phone || "",
+      shipping_address: addr.address_detail || "",
+    }));
+    const destId = addr.destination_id || addr.district_id || addr.city_id || "";
+    if (destId) {
+      setSavedRegion({
+        destination_id: String(destId),
+        destination_type: addr.district_id ? "district" : "city",
+        destination_label:
+          addr.destination_label ||
+          [addr.district_name, addr.city_name, addr.province_name]
+            .filter(Boolean)
+            .join(", "),
+        province_id: addr.province_id || "",
+        province_name: addr.province_name || "",
+        city_id: addr.city_id || "",
+        city_name: addr.city_name || "",
+        district_id: addr.district_id || "",
+        district_name: addr.district_name || "",
+      });
+    } else {
+      setSavedRegion(null);
+    }
+  };
+
+  const switchToManualAddress = () => {
+    setSelectedAddressId(null);
+    setSavedRegion(null);
+    setShippingServices({});
+    setShippingOptions({});
+    setForm((f) => ({
+      ...f,
+      recipient_name: user?.name || "",
+      recipient_phone: user?.phone || "",
+      shipping_address: "",
+    }));
+  };
+
+  const loadSavedAddresses = async (autoSelectDefault = false) => {
+    if (!user) return;
+    setLoadingAddresses(true);
+    try {
+      const res = await get(API_ENDPOINTS.ADDRESSES.LIST);
+      const list = res.data || [];
+      setSavedAddresses(list);
+      if (autoSelectDefault && list.length > 0) {
+        const primary = list.find((a) => a.is_default) || list[0];
+        applySavedAddress(primary);
+      }
+    } catch {
+      // ignore if not loaded
+    } finally {
+      setLoadingAddresses(false);
+    }
+  };
+
+  useEffect(() => {
+    if (user) loadSavedAddresses(true);
+  }, [user?.id]);
+
+  const handleSetDefaultAddress = async (e, addr) => {
+    e.stopPropagation();
+    try {
+      await patch(API_ENDPOINTS.ADDRESSES.SET_DEFAULT(addr.id));
+      toast.success(`"${addr.label}" dijadikan alamat utama.`);
+      loadSavedAddresses(false);
+    } catch (err) {
+      toast.error(err.message || "Gagal mengatur alamat utama.");
+    }
+  };
+
+  const handleDeleteAddress = async (e, addr) => {
+    e.stopPropagation();
+    try {
+      await del(API_ENDPOINTS.ADDRESSES.DELETE(addr.id));
+      toast.success("Alamat dihapus.");
+      if (selectedAddressId === addr.id) {
+        switchToManualAddress();
+      }
+      loadSavedAddresses(selectedAddressId === addr.id);
+    } catch (err) {
+      toast.error(err.message || "Gagal menghapus alamat.");
+    }
+  };
+
+  const handleSaveCurrentAddress = async () => {
+    if (savedAddresses.length >= 3) {
+      return toast.error("Maksimal 3 alamat tersimpan. Hapus salah satu dulu.");
+    }
+    if (!form.recipient_name || !form.recipient_phone || !form.shipping_address) {
+      return toast.error("Lengkapi nama penerima, nomor HP, dan alamat lengkap.");
+    }
+    if (!destinationId) {
+      return toast.error("Pilih provinsi, kota, dan kecamatan terlebih dahulu.");
+    }
+    setSavingAddress(true);
+    try {
+      const res = await post(API_ENDPOINTS.ADDRESSES.CREATE, {
+        label: addressLabel.trim() || "Rumah",
+        recipient_name: form.recipient_name,
+        recipient_phone: form.recipient_phone,
+        province_id: savedRegion?.province_id || selectedProvince || null,
+        province_name: savedRegion?.province_name || selectedProvinceName || null,
+        city_id: savedRegion?.city_id || selectedCity || null,
+        city_name: savedRegion?.city_name || selectedCityName || null,
+        district_id: savedRegion?.district_id || selectedDistrict || null,
+        district_name: savedRegion?.district_name || selectedDistrictName || null,
+        destination_id: destinationId,
+        destination_label: destinationLabel,
+        address_detail: form.shipping_address,
+        is_default: savedAddresses.length === 0,
+      });
+      toast.success("Alamat disimpan ke akun Anda!");
+      await loadSavedAddresses(false);
+      if (res.data) applySavedAddress(res.data);
+    } catch (err) {
+      toast.error(err.message || "Gagal menyimpan alamat.");
+    } finally {
+      setSavingAddress(false);
+    }
+  };
 
   useEffect(() => {
     if (!items.length) navigate("/cart");
@@ -291,11 +446,15 @@ export default function Checkout() {
     e.preventDefault();
     if (submittingRef.current || submitting) return;
     if (
-      !selectedProvince ||
-      !selectedCity ||
-      (districts.length > 0 && !selectedDistrict)
+      !savedRegion &&
+      (!selectedProvince ||
+        !selectedCity ||
+        (districts.length > 0 && !selectedDistrict))
     ) {
       return toast.error("Pilih provinsi, kota, dan kecamatan tujuan.");
+    }
+    if (!destinationId) {
+      return toast.error("Wilayah tujuan pengiriman belum dipilih.");
     }
     if (!shippingReady) {
       return toast.error("Pilih layanan pengiriman terlebih dahulu.");
@@ -324,6 +483,12 @@ export default function Checkout() {
         shipping_cod: paymentType === "cod",
         destination_id: destinationId,
         destination_label: destinationLabel,
+        province_id: savedRegion?.province_id || selectedProvince || null,
+        province_name: savedRegion?.province_name || selectedProvinceName || null,
+        city_id: savedRegion?.city_id || selectedCity || null,
+        city_name: savedRegion?.city_name || selectedCityName || null,
+        district_id: savedRegion?.district_id || selectedDistrict || null,
+        district_name: savedRegion?.district_name || selectedDistrictName || null,
         shipping_options: shippingOptions,
       });
 
@@ -401,7 +566,110 @@ export default function Checkout() {
                   </h2>
                 </div>
               </div>
-              <div className="space-y-3.5 p-5">
+              <div className="space-y-4 p-5">
+                {/* Daftar Alamat Tersimpan (Maks 3) */}
+                {!loadingAddresses && savedAddresses.length > 0 && (
+                  <div className="space-y-2.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-800">
+                        <BookmarkCheck size={14} className="text-primary-600" />
+                        Alamat Tersimpan ({savedAddresses.length}/3)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={switchToManualAddress}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                          selectedAddressId === null
+                            ? "bg-primary-600 text-white"
+                            : "border border-gray-200 bg-white text-gray-700 hover:border-primary-400 hover:text-primary-600"
+                        }`}
+                      >
+                        <Plus size={12} /> Alamat Baru
+                      </button>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-1">
+                      {savedAddresses.map((addr) => {
+                        const active = selectedAddressId === addr.id;
+                        return (
+                          <div
+                            key={addr.id}
+                            onClick={() => applySavedAddress(addr)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                applySavedAddress(addr);
+                              }
+                            }}
+                            className={`cursor-pointer rounded-xl border p-3 text-left transition ${
+                              active
+                                ? "border-primary-600 bg-primary-50/50 ring-1 ring-primary-600/20"
+                                : "border-gray-200 bg-white hover:border-gray-300"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-gray-900">
+                                    <Home size={12} className="text-primary-600" />
+                                    {addr.label || "Rumah"}
+                                  </span>
+                                  {Boolean(addr.is_default) && (
+                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                      Utama
+                                    </span>
+                                  )}
+                                  {active && (
+                                    <span className="rounded-full bg-primary-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                      Dipilih
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1 text-xs font-semibold text-gray-800">
+                                  {addr.recipient_name} •{" "}
+                                  <span className="font-normal text-gray-600">
+                                    {addr.recipient_phone}
+                                  </span>
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 text-xs text-gray-600">
+                                  {addr.address_detail}
+                                </p>
+                                {addr.destination_label && (
+                                  <p className="mt-0.5 text-[11px] font-medium text-primary-700">
+                                    {addr.destination_label}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {!addr.is_default && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleSetDefaultAddress(e, addr)}
+                                    title="Jadikan Alamat Utama"
+                                    className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-500 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-600"
+                                  >
+                                    <Star size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteAddress(e, addr)}
+                                  title="Hapus Alamat"
+                                  className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-gray-600">
@@ -482,83 +750,136 @@ export default function Checkout() {
               </div>
 
               <div className="space-y-4 p-5">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-gray-600">
-                      Provinsi *
-                    </label>
-                    <select
-                      className="input-field"
-                      required
-                      value={selectedProvince}
-                      onChange={(e) => setSelectedProvince(e.target.value)}
-                      disabled={loadingRegion.provinces}
+                {savedRegion ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-800">
+                    <div className="flex items-center gap-2 font-medium">
+                      <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
+                      <span>
+                        Wilayah dari alamat tersimpan:{" "}
+                        <strong>{savedRegion.destination_label}</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedRegion(null);
+                        setSelectedAddressId(null);
+                        setShippingServices({});
+                        setShippingOptions({});
+                      }}
+                      className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"
                     >
-                      <option value="">
-                        {loadingRegion.provinces ? "Memuat..." : "Pilih Provinsi"}
-                      </option>
-                      {provinces.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                      Ganti Wilayah
+                    </button>
                   </div>
+                ) : (
+                  <>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-gray-600">
+                          Provinsi *
+                        </label>
+                        <select
+                          className="input-field"
+                          required
+                          value={selectedProvince}
+                          onChange={(e) => setSelectedProvince(e.target.value)}
+                          disabled={loadingRegion.provinces}
+                        >
+                          <option value="">
+                            {loadingRegion.provinces ? "Memuat..." : "Pilih Provinsi"}
+                          </option>
+                          {provinces.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-gray-600">
-                      Kota / Kabupaten *
-                    </label>
-                    <select
-                      className="input-field"
-                      required
-                      value={selectedCity}
-                      onChange={(e) => setSelectedCity(e.target.value)}
-                      disabled={!selectedProvince || loadingRegion.cities}
-                    >
-                      <option value="">
-                        {loadingRegion.cities ? "Memuat..." : "Pilih Kota"}
-                      </option>
-                      {cities.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-gray-600">
+                          Kota / Kabupaten *
+                        </label>
+                        <select
+                          className="input-field"
+                          required
+                          value={selectedCity}
+                          onChange={(e) => setSelectedCity(e.target.value)}
+                          disabled={!selectedProvince || loadingRegion.cities}
+                        >
+                          <option value="">
+                            {loadingRegion.cities ? "Memuat..." : "Pilih Kota"}
+                          </option>
+                          {cities.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-gray-600">
-                      Kecamatan {districts.length > 0 ? "*" : ""}
-                    </label>
-                    <select
-                      className="input-field"
-                      required={districts.length > 0}
-                      value={selectedDistrict}
-                      onChange={(e) => setSelectedDistrict(e.target.value)}
-                      disabled={
-                        !selectedCity ||
-                        loadingRegion.districts ||
-                        districts.length === 0
-                      }
-                    >
-                      <option value="">
-                        {loadingRegion.districts ? "Memuat..." : "Pilih Kecamatan"}
-                      </option>
-                      {districts.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-gray-600">
+                          Kecamatan {districts.length > 0 ? "*" : ""}
+                        </label>
+                        <select
+                          className="input-field"
+                          required={districts.length > 0}
+                          value={selectedDistrict}
+                          onChange={(e) => setSelectedDistrict(e.target.value)}
+                          disabled={
+                            !selectedCity ||
+                            loadingRegion.districts ||
+                            districts.length === 0
+                          }
+                        >
+                          <option value="">
+                            {loadingRegion.districts ? "Memuat..." : "Pilih Kecamatan"}
+                          </option>
+                          {districts.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-                {destinationLabel && (
-                  <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-700">
-                    <CheckCircle2 size={15} />
-                    <span>Tujuan pengiriman: {destinationLabel}</span>
-                  </div>
+                    {destinationLabel && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-700">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 size={15} />
+                          <span>Tujuan pengiriman: {destinationLabel}</span>
+                        </div>
+                        {savedAddresses.length < 3 && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              className="w-24 rounded-md border border-emerald-300 bg-white px-2 py-1 text-[11px] text-gray-700 outline-none focus:border-primary-500"
+                              placeholder="Label (Rumah)"
+                              value={addressLabel}
+                              onChange={(e) => setAddressLabel(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              onClick={handleSaveCurrentAddress}
+                              disabled={savingAddress}
+                              className="inline-flex items-center gap-1 rounded-md bg-primary-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-primary-700 disabled:opacity-60"
+                            >
+                              <BookmarkCheck size={12} />
+                              {savingAddress ? "Menyimpan..." : "Simpan Alamat"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {savedAddresses.length < 3 && !destinationLabel && (
+                      <p className="text-[11px] text-gray-500">
+                        Alamat yang dipakai saat checkout akan otomatis tersimpan ke akun Anda (maks. 3 alamat).
+                      </p>
+                    )}
+                  </>
                 )}
 
                 {loadingShip && (

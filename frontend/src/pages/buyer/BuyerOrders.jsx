@@ -16,6 +16,7 @@ import {
   Copy,
   Search,
   CheckCircle2,
+  RotateCcw,
 } from "lucide-react";
 import { get, post, patch } from "../../utils/request";
 import { API_ENDPOINTS } from "../../utils/endpoints";
@@ -34,6 +35,7 @@ const statusColors = {
   delivered: "bg-emerald-100 text-emerald-700",
   completed: "bg-emerald-100 text-emerald-700",
   cancelled: "bg-red-100 text-red-700",
+  returned: "bg-rose-100 text-rose-700",
 };
 
 const statusLabels = {
@@ -43,7 +45,16 @@ const statusLabels = {
   delivered: "Terkirim",
   completed: "Selesai",
   cancelled: "Dibatalkan",
+  returned: "Return / RTS",
 };
+
+const RETURN_REASONS = [
+  "Barang salah kirim",
+  "Barang rusak / cacat karena penjual",
+  "Barang tidak sesuai deskripsi",
+  "Pengiriman gagal / paket bermasalah",
+  "Pembeli berubah pikiran",
+];
 
 const paymentStatusBadge = {
   unpaid: {
@@ -175,6 +186,40 @@ export default function BuyerOrders() {
   };
 
   const payingRef = useRef(false);
+  const [returnModal, setReturnModal] = useState({
+    open: false,
+    order: null,
+    reason: RETURN_REASONS[0],
+    detail: "",
+    submitting: false,
+  });
+
+  const handleSubmitReturnRequest = async (e) => {
+    e.preventDefault();
+    if (!returnModal.order) return;
+    setReturnModal((m) => ({ ...m, submitting: true }));
+    try {
+      const fullReason = returnModal.detail.trim()
+        ? `${returnModal.reason} — ${returnModal.detail.trim()}`
+        : returnModal.reason;
+      const res = await post(
+        API_ENDPOINTS.ORDERS.REQUEST_RETURN(returnModal.order.id),
+        { reason: fullReason },
+      );
+      toast.success(res.message || "Pengajuan retur berhasil dikirim.");
+      setReturnModal({
+        open: false,
+        order: null,
+        reason: RETURN_REASONS[0],
+        detail: "",
+        submitting: false,
+      });
+      loadOrders();
+    } catch (err) {
+      toast.error(err.message || "Gagal mengajukan retur.");
+      setReturnModal((m) => ({ ...m, submitting: false }));
+    }
+  };
 
   const handlePayNow = async (order) => {
     if (payingRef.current) return;
@@ -354,6 +399,29 @@ export default function BuyerOrders() {
                       </div>
 
                       <div className="flex flex-wrap gap-2">
+                        {["shipped", "delivered"].includes(o.status) &&
+                          (o.return_requested ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                              <RotateCcw size={13} /> Retur Diajukan
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReturnModal({
+                                  open: true,
+                                  order: o,
+                                  reason: RETURN_REASONS[0],
+                                  detail: "",
+                                  submitting: false,
+                                })
+                              }
+                              className="btn-secondary !border-rose-200 !py-2 text-xs !text-rose-700 hover:!bg-rose-50"
+                            >
+                              <RotateCcw size={13} /> Ajukan Retur
+                            </button>
+                          ))}
+
                         {["shipped", "delivered"].includes(o.status) && (
                           <button
                             type="button"
@@ -417,6 +485,65 @@ export default function BuyerOrders() {
           </>
         )}
       </main>
+
+      {/* MODAL AJUKAN RETUR PEMBELI */}
+      <Modal
+        open={returnModal.open}
+        onClose={() => setReturnModal((m) => ({ ...m, open: false }))}
+        title={`Ajukan Retur — ${returnModal.order?.order_number || ""}`}
+        size="sm"
+      >
+        <form onSubmit={handleSubmitReturnRequest} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Alasan Retur *
+            </label>
+            <select
+              className="input-field"
+              value={returnModal.reason}
+              onChange={(e) =>
+                setReturnModal((m) => ({ ...m, reason: e.target.value }))
+              }
+            >
+              {RETURN_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Keterangan Tambahan (Opsional)
+            </label>
+            <textarea
+              rows={3}
+              className="input-field"
+              placeholder="Jelaskan kondisi barang atau kendala pengiriman..."
+              value={returnModal.detail}
+              onChange={(e) =>
+                setReturnModal((m) => ({ ...m, detail: e.target.value }))
+              }
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReturnModal((m) => ({ ...m, open: false }))}
+              className="btn-secondary"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={returnModal.submitting}
+              className="btn-primary !bg-rose-600 hover:!bg-rose-700"
+            >
+              {returnModal.submitting ? "Mengirim..." : "Kirim Pengajuan Retur"}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* MODAL DETAIL PESANAN */}
       <Modal

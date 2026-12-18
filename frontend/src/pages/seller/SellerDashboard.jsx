@@ -226,6 +226,35 @@ export default function SellerDashboard() {
         </Link>
       }
     >
+      {/* Policy & Negative Balance Notice */}
+      {data.balance < 0 && (
+        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 sm:text-sm">
+          <AlertCircle size={18} className="mt-0.5 shrink-0 text-rose-600" />
+          <div>
+            <p className="font-bold">
+              Saldo Toko Minus ({formatCurrency(data.balance)})
+            </p>
+            <p className="mt-0.5 text-xs text-rose-700">
+              Terdapat tagihan biaya return/RTS yang dibebankan ke seller. Kekurangan saldo ini akan otomatis terpotong dari pencairan penjualan berikutnya.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200/80 bg-white px-4 py-2.5 text-xs text-gray-600 shadow-sm">
+        <span>
+          Ketentuan Seller: <strong>Biaya Platform {data.platform_fee_percent ?? 5}%</strong> dipotong otomatis saat pencairan dana • <strong>Biaya Return / RTS</strong> ditanggung oleh Seller.
+        </span>
+        {(Number(data.total_platform_fee) > 0 || Number(data.total_return_fees) > 0) && (
+          <span className="price-text font-medium text-gray-700">
+            Total Fee: {formatCurrency(data.total_platform_fee || 0)}
+            {Number(data.total_return_fees) > 0
+              ? ` • Total Return: ${formatCurrency(data.total_return_fees)}`
+              : ""}
+          </span>
+        )}
+      </div>
+
       {/* 4-Column Executive KPI Strip */}
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <div className="rounded-xl border border-primary-200 bg-white p-4 shadow-sm">

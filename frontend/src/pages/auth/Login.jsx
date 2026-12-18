@@ -14,12 +14,12 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
 
   const [otpMode, setOtpMode] = useState(false);
-  const [otpData, setOtpData] = useState({ username: "", phone_hint: "", code: "" });
+  const [otpData, setOtpData] = useState({ username: "", email_hint: "", code: "" });
 
   const [forgotMode, setForgotMode] = useState(false);
   const [resetStep, setResetStep] = useState(false);
   const [resetForm, setResetForm] = useState({
-    phone: "",
+    email: "",
     code: "",
     new_password: "",
     confirm_password: "",
@@ -64,11 +64,11 @@ export default function Login() {
       if (err?.requires_otp && err?.data?.username) {
         setOtpData({
           username: err.data.username,
-          phone_hint: err.data.phone_hint || "",
+          email_hint: err.data.email_hint || err.data.phone_hint || "",
           code: "",
         });
         setOtpMode(true);
-        toast.error(err.message || "Akun belum diverifikasi. Masukkan kode OTP.");
+        toast.error(err.message || "Akun belum diverifikasi. Masukkan kode OTP dari email.");
         return;
       }
       toast.error(err.message || "Email / nomor telepon atau password salah.");
@@ -101,7 +101,10 @@ export default function Login() {
       const res = await post(API_ENDPOINTS.AUTH.RESEND_OTP, {
         username: otpData.username,
       });
-      toast.success(res.message || "Kode OTP baru telah dikirim ke WhatsApp.");
+      if (res.data?.email_hint) {
+        setOtpData((d) => ({ ...d, email_hint: res.data.email_hint }));
+      }
+      toast.success(res.message || "Kode OTP baru telah dikirim ke email Anda.");
     } catch (err) {
       toast.error(err.message || "Gagal mengirim ulang kode OTP.");
     } finally {
@@ -114,10 +117,10 @@ export default function Login() {
     setLoading(true);
     try {
       const res = await post(API_ENDPOINTS.AUTH.FORGOT_PASSWORD, {
-        phone: resetForm.phone,
+        email: resetForm.email.trim(),
       });
       toast.success(
-        res.message || "Kode reset password dikirim ke WhatsApp terdaftar.",
+        res.message || "Kode reset password dikirim ke email terdaftar.",
       );
       setResetStep(true);
     } catch (err) {
@@ -136,16 +139,16 @@ export default function Login() {
     setLoading(true);
     try {
       const res = await post(API_ENDPOINTS.AUTH.RESET_PASSWORD, {
-        phone: resetForm.phone,
+        email: resetForm.email.trim(),
         code: resetForm.code,
         new_password: resetForm.new_password,
       });
       toast.success(res.message || "Password berhasil diubah. Silakan login.");
       setForgotMode(false);
       setResetStep(false);
-      setForm({ identifier: resetForm.phone, password: "" });
+      setForm({ identifier: resetForm.email.trim(), password: "" });
       setResetForm({
-        phone: "",
+        email: "",
         code: "",
         new_password: "",
         confirm_password: "",
@@ -172,9 +175,9 @@ export default function Login() {
           </div>
           <p className="text-xs leading-relaxed text-gray-500 sm:text-sm">
             {otpMode
-              ? `Masukkan kode OTP 6 digit yang dikirim ke WhatsApp ${otpData.phone_hint || "Anda"}.`
+              ? `Masukkan kode OTP 6 digit yang dikirim ke email ${otpData.email_hint || "Anda"}. Cek juga folder Spam jika belum masuk.`
               : forgotMode
-                ? "Masukkan nomor WhatsApp atau email terdaftar untuk menerima kode OTP."
+                ? "Masukkan email terdaftar untuk menerima kode OTP reset password melalui email."
                 : from === "/checkout"
                   ? "Masuk untuk melanjutkan checkout pesanan Anda."
                   : "Masuk menggunakan Email atau Nomor Telepon terdaftar."}
@@ -235,12 +238,12 @@ export default function Login() {
               {!resetStep ? (
                 <input
                   className="input-field"
-                  type="tel"
-                  placeholder="Nomor WhatsApp (08xxxxxxxxxx)"
+                  type="email"
+                  placeholder="Email terdaftar (contoh@email.com)"
                   required
-                  value={resetForm.phone}
+                  value={resetForm.email}
                   onChange={(e) =>
-                    setResetForm((f) => ({ ...f, phone: e.target.value }))
+                    setResetForm((f) => ({ ...f, email: e.target.value }))
                   }
                 />
               ) : (

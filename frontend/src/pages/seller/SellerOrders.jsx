@@ -35,6 +35,7 @@ const statusColors = {
   delivered: "bg-emerald-100 text-emerald-700",
   completed: "bg-emerald-100 text-emerald-700",
   cancelled: "bg-red-100 text-red-700",
+  returned: "bg-rose-100 text-rose-700",
 };
 
 const statusLabels = {
@@ -44,6 +45,7 @@ const statusLabels = {
   delivered: "Terkirim",
   completed: "Selesai",
   cancelled: "Dibatalkan",
+  returned: "Return / RTS",
 };
 
 const paymentStatusBadge = {
@@ -67,6 +69,7 @@ const STATUS_TABS = [
   { value: "shipped", label: "Dikirim" },
   { value: "delivered", label: "Terkirim" },
   { value: "completed", label: "Selesai" },
+  { value: "returned", label: "Return / RTS" },
   { value: "cancelled", label: "Dibatalkan" },
 ];
 
@@ -372,8 +375,31 @@ export default function SellerOrders() {
                       )}
 
                       {o.seller_payout_status === "released" && (
-                        <p className="flex items-center gap-1 text-xs font-medium text-emerald-600">
-                          <CheckCircle2 size={13} /> Saldo penjualan sudah dicairkan
+                        <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-emerald-600">
+                          <CheckCircle2 size={13} />
+                          <span>
+                            Dana bersih cair:{" "}
+                            <strong>
+                              {formatCurrency(
+                                Number(o.seller_net_payout) > 0
+                                  ? o.seller_net_payout
+                                  : o.product_total,
+                              )}
+                            </strong>
+                            {Number(o.platform_fee_amount) > 0
+                              ? ` (Fee Platform ${o.platform_fee_percent || 5}%: -${formatCurrency(o.platform_fee_amount)})`
+                              : ""}
+                          </span>
+                        </p>
+                      )}
+
+                      {o.status === "returned" && (
+                        <p className="text-xs font-semibold text-rose-600">
+                          Barang Return/RTS
+                          {Number(o.return_shipping_cost) > 0
+                            ? ` • Biaya return dibebankan ke saldo seller: -${formatCurrency(o.return_shipping_cost)}`
+                            : ""}
+                          {o.return_reason ? ` (${o.return_reason})` : ""}
                         </p>
                       )}
                     </div>

@@ -8,6 +8,7 @@ const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
 const https = require("https");
+const nodemailer = require("nodemailer");
 const logger = require("./utils/logger");
 const dokuService = require("./services/dokuService");
 const rajaOngkirService = require("./services/rajaOngkirService");
@@ -189,7 +190,88 @@ Kode berlaku 10 menit. Jika Anda tidak meminta reset password, abaikan pesan ini
 `,
 };
 
-const createAndSendOtp = async (userId, phone, name) => {
+const getMailTransporter = () => {
+  const host = (process.env.SMTP_HOST || "").trim();
+  const port = parseInt(process.env.SMTP_PORT || "587", 10);
+  const secure = String(process.env.SMTP_SECURE || "false").toLowerCase() === "true";
+  const user = (process.env.SMTP_USER || "").trim();
+  const pass = (process.env.SMTP_PASS || "").trim();
+  if (!host || !user || !pass) return null;
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    family: 4,
+    auth: { user, pass },
+    tls: { rejectUnauthorized: false },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+  });
+};
+
+const maskEmail = (email) => {
+  const str = String(email || "").trim();
+  const parts = str.split("@");
+  if (parts.length !== 2) return str;
+  const local = parts[0];
+  const visible = local.length <= 2 ? local[0] || "*" : local.slice(0, 2);
+  return `${visible}***@${parts[1]}`;
+};
+
+const sendEmail = async ({ to, subject, text, html }) => {
+  const transporter = getMailTransporter();
+  if (!transporter) {
+    logger.warn("EMAIL", "SMTP belum dikonfigurasi, skip pengiriman email", { to, subject });
+    return { success: false, reason: "smtp_not_configured" };
+  }
+  const from =
+    (process.env.MAIL_FROM || "").trim() ||
+    `Happy Shopping <${process.env.SMTP_USER}>`;
+  try {
+    const info = await transporter.sendMail({ from, to, subject, text, html });
+    logger.info("EMAIL", "OTP email sent", {
+      to: maskEmail(to),
+      subject,
+      messageId: info.messageId,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (err) {
+    logger.error("EMAIL", "Failed sending OTP email", {
+      to: maskEmail(to),
+      subject,
+      error: err.message,
+    });
+    return { success: false, error: err.message };
+  }
+};
+
+const buildOtpEmailHtml = ({ title, greeting, intro, code }) => `
+  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#f5f6f8; padding:24px;">
+    <div style="max-width:480px; margin:0 auto; background:#ffffff; border:1px solid #e5e7eb; border-radius:12px; overflow:hidden;">
+      <div style="background:#126d92; padding:18px 24px; color:#ffffff;">
+        <h2 style="margin:0; font-size:18px; font-weight:700;">Happy Shopping</h2>
+      </div>
+      <div style="padding:24px; color:#111827;">
+        <h3 style="margin:0 0 8px; font-size:16px;">${title}</h3>
+        <p style="margin:0 0 12px; font-size:14px; color:#4b5563;">${greeting}</p>
+        <p style="margin:0 0 18px; font-size:14px; color:#4b5563; line-height:1.5;">${intro}</p>
+        <div style="background:#edf7fb; border:1px dashed #126d92; border-radius:10px; padding:16px; text-align:center; margin:0 0 18px;">
+          <span style="font-size:30px; font-weight:800; letter-spacing:8px; color:#0e5876; font-family:monospace;">${code}</span>
+        </div>
+        <p style="margin:0; font-size:12px; color:#6b7280;">
+          Kode ini berlaku selama <strong>10 menit</strong>. Demi keamanan akun Anda, jangan bagikan kode ini kepada siapa pun.
+        </p>
+      </div>
+      <div style="background:#f9fafb; border-top:1px solid #f3f4f6; padding:12px 24px; font-size:11px; color:#9ca3af; text-align:center;">
+        © ${new Date().getFullYear()} Happy Shopping • PT Sehat Sejahtera Selalu
+      </div>
+    </div>
+  </div>
+`;
+
+const createAndSendOtp = async (userId, email, name) => {
   const code = generateOtp();
 
   await db.query(
@@ -202,15 +284,20 @@ const createAndSendOtp = async (userId, phone, name) => {
     [userId, code],
   );
 
-  console.log("[OTP] Kirim ke WA:", phone, "Kode:", code);
-  const result = await sendWhatsApp({
-    target: phone,
-    message: waTemplates.otp({ code }),
+  const result = await sendEmail({
+    to: email,
+    subject: `${code} adalah kode verifikasi akun Happy Shopping Anda`,
+    text: `Halo ${name || "Pengguna"},\n\nKode verifikasi (OTP) akun Happy Shopping Anda adalah: ${code}\n\nKode berlaku 10 menit. Jangan bagikan kode ini kepada siapa pun.`,
+    html: buildOtpEmailHtml({
+      title: "Verifikasi Akun Anda",
+      greeting: `Halo${name ? ` ${name}` : ""},`,
+      intro: "Masukkan kode OTP berikut di halaman pendaftaran untuk memverifikasi akun Happy Shopping Anda:",
+      code,
+    }),
   });
 
   if (!result.success) {
-    console.error("[OTP WA GAGAL]", result);
-    console.log(`[OTP FALLBACK] ${name} (${phone}): ${code}`);
+    console.error("[OTP EMAIL GAGAL]", result);
   }
 
   return result;
@@ -262,6 +349,11 @@ const ensureDokuAndShippingSchema = async () => {
     MODIFY payment_type ENUM('balance', 'cod', 'transfer', 'doku', 'doku_va', 'doku_qris') NOT NULL DEFAULT 'balance'
   `);
 
+  await db.query(`
+    ALTER TABLE orders
+    MODIFY status ENUM('pending', 'processing', 'shipped', 'delivered', 'completed', 'cancelled', 'returned') NOT NULL DEFAULT 'pending'
+  `);
+
   const orderColumns = [
     "ALTER TABLE orders ADD COLUMN payment_status ENUM('unpaid', 'paid', 'failed', 'expired') NOT NULL DEFAULT 'unpaid' AFTER payment_type",
     "ALTER TABLE orders ADD COLUMN stock_deducted TINYINT(1) NOT NULL DEFAULT 0 AFTER payment_status",
@@ -275,6 +367,14 @@ const ensureDokuAndShippingSchema = async () => {
     "ALTER TABLE orders ADD COLUMN komerce_order_no VARCHAR(100) DEFAULT NULL AFTER tracking_number",
     "ALTER TABLE orders ADD COLUMN shipping_label_url TEXT DEFAULT NULL AFTER komerce_order_no",
     "ALTER TABLE orders ADD COLUMN shipped_at DATETIME DEFAULT NULL AFTER shipping_label_url",
+    "ALTER TABLE orders ADD COLUMN platform_fee_percent DECIMAL(5,2) NOT NULL DEFAULT 5.00 AFTER product_total",
+    "ALTER TABLE orders ADD COLUMN platform_fee_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER platform_fee_percent",
+    "ALTER TABLE orders ADD COLUMN seller_net_payout DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER platform_fee_amount",
+    "ALTER TABLE orders ADD COLUMN return_shipping_cost DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER shipping_cost",
+    "ALTER TABLE orders ADD COLUMN return_fee_charged TINYINT(1) NOT NULL DEFAULT 0 AFTER return_shipping_cost",
+    "ALTER TABLE orders ADD COLUMN return_requested TINYINT(1) NOT NULL DEFAULT 0 AFTER return_fee_charged",
+    "ALTER TABLE orders ADD COLUMN return_reason TEXT DEFAULT NULL AFTER return_requested",
+    "ALTER TABLE orders ADD COLUMN returned_at DATETIME DEFAULT NULL AFTER return_reason",
   ];
   for (const sql of orderColumns) {
     try {
@@ -324,6 +424,14 @@ const ensureDokuAndShippingSchema = async () => {
       FOREIGN KEY (buyer_id) REFERENCES users(id) ON DELETE RESTRICT
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  const [commissionRows] = await db.query(
+    "SELECT `value` FROM settings WHERE `key` = 'marketplace_commission_rate' LIMIT 1",
+  );
+  if (!commissionRows.length) {
+    await db.query(
+      "INSERT IGNORE INTO settings (`key`, `value`) VALUES ('marketplace_commission_rate', '5')",
+    );
+  }
 };
 
 const ensureSellerWithdrawSchema = async () => {
@@ -510,7 +618,34 @@ const parseImages = (val) => {
   }
 };
 
-const recordBalance = async (conn, userId, type, amount, reference, note) => {
+const getPlatformFeePercent = async (executor = db) => {
+  try {
+    const [rows] = await executor.query(
+      "SELECT `key`, `value` FROM settings WHERE `key` IN ('marketplace_commission_rate', 'platform_fee_percent')",
+    );
+    const map = {};
+    rows.forEach((r) => {
+      map[r.key] = r.value;
+    });
+    const raw =
+      map.marketplace_commission_rate ?? map.platform_fee_percent ?? "5";
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) return 5;
+    return Math.min(50, parsed);
+  } catch {
+    return 5;
+  }
+};
+
+const recordBalance = async (
+  conn,
+  userId,
+  type,
+  amount,
+  reference,
+  note,
+  { allowNegative = false } = {},
+) => {
   const [users] = await conn.query(
     "SELECT balance FROM users WHERE id = ? FOR UPDATE",
     [userId],
@@ -518,7 +653,7 @@ const recordBalance = async (conn, userId, type, amount, reference, note) => {
   if (!users.length) throw new Error("User tidak ditemukan.");
   const before = parseFloat(users[0].balance);
   const after = before + amount;
-  if (after < 0) throw new Error("Saldo tidak mencukupi.");
+  if (!allowNegative && after < 0) throw new Error("Saldo tidak mencukupi.");
   await conn.query("UPDATE users SET balance = ? WHERE id = ?", [
     after,
     userId,
@@ -668,6 +803,7 @@ const isExpeditionCod = (order) => {
 
 const releaseSellerPayout = async (conn, order) => {
   if (order.seller_payout_status === "released") return;
+  if (["cancelled", "returned"].includes(order.status)) return;
 
   // COD lokal tanpa ekspedisi (kurir toko / ketemuan langsung): uang sudah di tangan seller, tidak perlu payout dari sistem.
   // COD via ekspedisi Komerce (JNE/J&T/SiCepat): uang masuk ke akun Komerce platform, jadi dicairkan ke Saldo Seller saat delivered/completed.
@@ -681,28 +817,327 @@ const releaseSellerPayout = async (conn, order) => {
   ) {
     return;
   }
-  const payout = parseFloat(order.product_total);
-  if (payout <= 0) return;
+  const gross = parseFloat(order.product_total) || 0;
+  if (gross <= 0) return;
+
+  const feePercent = await getPlatformFeePercent(conn);
+  const feeAmount = Math.round(gross * (feePercent / 100));
+  const netPayout = Math.max(0, gross - feeAmount);
 
   // Atomic conditional claim mencegah double payout saat race condition
   const [claim] = await conn.query(
-    "UPDATE orders SET seller_payout_status = 'released' WHERE id = ? AND (seller_payout_status IS NULL OR seller_payout_status != 'released')",
-    [order.id],
+    `UPDATE orders
+     SET seller_payout_status = 'released',
+         platform_fee_percent = ?,
+         platform_fee_amount = ?,
+         seller_net_payout = ?
+     WHERE id = ? AND (seller_payout_status IS NULL OR seller_payout_status != 'released')`,
+    [feePercent, feeAmount, netPayout, order.id],
   );
   if (!claim.affectedRows) return;
 
-  const note = isExpeditionCod(order)
-    ? `Pencairan COD ekspedisi order ${order.order_number}`
-    : `Pencairan penjualan order ${order.order_number}`;
+  const baseNote = isExpeditionCod(order)
+    ? `Pencairan COD ekspedisi ${order.order_number}`
+    : `Pencairan penjualan ${order.order_number}`;
+  const note =
+    feeAmount > 0
+      ? `${baseNote} (Bruto Rp ${gross.toLocaleString("id-ID")} - Fee Platform ${feePercent}%: Rp ${feeAmount.toLocaleString("id-ID")})`
+      : baseNote;
 
-  await recordBalance(
-    conn,
-    order.seller_id,
-    "payout",
-    payout,
-    order.order_number,
-    note,
-  );
+  if (netPayout > 0) {
+    await recordBalance(
+      conn,
+      order.seller_id,
+      "payout",
+      netPayout,
+      order.order_number,
+      note,
+    );
+  }
+
+  logger.info("PAYOUT", "Seller payout released with platform fee", {
+    order_id: order.id,
+    order_number: order.order_number,
+    seller_id: order.seller_id,
+    gross,
+    feePercent,
+    feeAmount,
+    netPayout,
+  });
+};
+
+const isReturnedStatus = (raw) => {
+  const s = String(raw || "").trim().toUpperCase();
+  if (!s) return false;
+  return /RETURN|RTS|RETUR|DIKEMBALIKAN|GAGAL KIRIM|FAILED DELIVERY|UNDELIVERED/.test(s);
+};
+
+const isDeliveredStatus = (raw) => {
+  const s = String(raw || "").trim().toUpperCase();
+  if (!s) return false;
+  if (isReturnedStatus(s)) return false;
+  return /DELIVERED|TERKIRIM|SELESAI|DITERIMA/.test(s);
+};
+
+const isInTransitStatus = (raw) => {
+  const s = String(raw || "").trim().toUpperCase();
+  if (!s) return false;
+  return /ON PROCESS|ON DELIVERY|PICKED|SHIPPED|DIKIRIM|IN TRANSIT|MANIFEST/.test(s);
+};
+
+const processOrderReturnInternal = async (
+  orderId,
+  {
+    returnShippingCost = undefined,
+    reason = "Barang dikembalikan (Return/RTS)",
+    refundBuyer = true,
+    source = "manual",
+  } = {},
+) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [orders] = await conn.query(
+      "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+      [orderId],
+    );
+    if (!orders.length) {
+      await conn.rollback();
+      return { ok: false, statusCode: 404, message: "Order tidak ditemukan." };
+    }
+    const order = orders[0];
+
+    if (["cancelled", "returned"].includes(order.status) || order.return_fee_charged) {
+      await conn.rollback();
+      return {
+        ok: false,
+        skipped: true,
+        statusCode: 400,
+        message: "Pesanan ini sudah dibatalkan atau sudah diproses return sebelumnya.",
+      };
+    }
+
+    if (!["processing", "shipped", "delivered", "completed"].includes(order.status)) {
+      await conn.rollback();
+      return {
+        ok: false,
+        statusCode: 400,
+        message: "Return hanya dapat diproses untuk pesanan yang sedang diproses/dikirim.",
+      };
+    }
+
+    const returnCost = Math.max(
+      0,
+      Math.round(
+        returnShippingCost !== undefined && returnShippingCost !== "" && returnShippingCost !== null
+          ? parseFloat(returnShippingCost) || 0
+          : parseFloat(order.shipping_cost) || 0,
+      ),
+    );
+    const cleanReason = String(reason || "Barang dikembalikan (Return/RTS)")
+      .trim()
+      .slice(0, 500);
+
+    // Atomic claim agar biaya return tidak pernah terpotong 2 kali
+    const [claim] = await conn.query(
+      `UPDATE orders
+       SET status = 'returned',
+           return_shipping_cost = ?,
+           return_fee_charged = 1,
+           return_requested = 0,
+           return_reason = ?,
+           returned_at = NOW()
+       WHERE id = ? AND return_fee_charged = 0`,
+      [returnCost, cleanReason, order.id],
+    );
+    if (!claim.affectedRows) {
+      await conn.rollback();
+      return {
+        ok: false,
+        skipped: true,
+        statusCode: 400,
+        message: "Return pesanan ini sudah pernah diproses.",
+      };
+    }
+
+    // 1. Kembalikan stok jika stok sudah terpotong
+    if (order.stock_deducted) {
+      await restockOrderStock(conn, order, `Return ${order.order_number}`);
+    }
+
+    // 2. Jika saldo penjualan sudah sempat dicairkan ke seller, tarik kembali net payout-nya
+    if (order.seller_payout_status === "released") {
+      const clawbackAmount =
+        parseFloat(order.seller_net_payout) > 0
+          ? parseFloat(order.seller_net_payout)
+          : parseFloat(order.product_total) || 0;
+      if (clawbackAmount > 0) {
+        await recordBalance(
+          conn,
+          order.seller_id,
+          "return_clawback",
+          -clawbackAmount,
+          order.order_number,
+          `Pembatalan pencairan order return ${order.order_number}`,
+          { allowNegative: true },
+        );
+      }
+    }
+
+    // 3. Bebankan biaya return/RTS otomatis ke saldo seller
+    let sellerBalanceAfter = null;
+    if (returnCost > 0) {
+      sellerBalanceAfter = await recordBalance(
+        conn,
+        order.seller_id,
+        "return_fee",
+        -returnCost,
+        order.order_number,
+        `Biaya return/RTS order ${order.order_number} (${source}): ${cleanReason}`,
+        { allowNegative: true },
+      );
+    }
+
+    // 4. Jika pembeli sudah membayar (Saldo / DOKU lunas), kembalikan harga produk ke Saldo pembeli
+    let buyerRefunded = 0;
+    if (
+      refundBuyer &&
+      order.payment_type !== "cod" &&
+      order.payment_status === "paid"
+    ) {
+      const refundAmt = parseFloat(order.product_total) || 0;
+      if (refundAmt > 0) {
+        await recordBalance(
+          conn,
+          order.buyer_id,
+          "refund",
+          refundAmt,
+          order.order_number,
+          `Pengembalian dana return order ${order.order_number}`,
+        );
+        buyerRefunded = refundAmt;
+      }
+    }
+
+    await conn.commit();
+    logger.info("ORDER", `Order auto/manual RETURNED & charged to seller (${source})`, {
+      order_id: order.id,
+      order_number: order.order_number,
+      seller_id: order.seller_id,
+      return_shipping_cost: returnCost,
+      buyer_refunded: buyerRefunded,
+      reason: cleanReason,
+    });
+
+    return {
+      ok: true,
+      data: {
+        order_id: order.id,
+        order_number: order.order_number,
+        status: "returned",
+        return_shipping_cost: returnCost,
+        seller_balance: sellerBalanceAfter,
+        buyer_refunded: buyerRefunded,
+      },
+    };
+  } catch (e) {
+    await conn.rollback();
+    logger.error("ORDER", `processOrderReturnInternal failed (${source})`, {
+      order_id: orderId,
+      error: e.message,
+    });
+    throw e;
+  } finally {
+    conn.release();
+  }
+};
+
+const markOrderDeliveredInternal = async (orderId, source = "auto") => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [locked] = await conn.query(
+      "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+      [orderId],
+    );
+    if (locked.length && ["processing", "shipped"].includes(locked[0].status)) {
+      if (locked[0].payment_type === "cod" && locked[0].payment_status !== "paid") {
+        await conn.query(
+          "UPDATE orders SET status = 'delivered', payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE id = ?",
+          [orderId],
+        );
+        locked[0].payment_status = "paid";
+      } else {
+        await conn.query(
+          "UPDATE orders SET status = 'delivered' WHERE id = ?",
+          [orderId],
+        );
+      }
+      await releaseSellerPayout(conn, { ...locked[0], status: "delivered" });
+      logger.info("SHIPPING", `Order auto-marked DELIVERED (${source})`, {
+        order_id: orderId,
+        order_number: locked[0].order_number,
+      });
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    logger.error("SHIPPING", `markOrderDeliveredInternal failed (${source})`, {
+      order_id: orderId,
+      error: err.message,
+    });
+  } finally {
+    conn.release();
+  }
+};
+
+let syncingKomerceShipments = false;
+const syncActiveKomerceShipments = async () => {
+  if (syncingKomerceShipments || !komerceDeliveryService.isConfigured()) return;
+  syncingKomerceShipments = true;
+  try {
+    const [activeOrders] = await db.query(
+      `SELECT id, order_number, status, komerce_order_no, tracking_number, shipping_courier, shipping_cost
+       FROM orders
+       WHERE komerce_order_no IS NOT NULL
+         AND status IN ('processing', 'shipped')
+         AND return_fee_charged = 0
+       ORDER BY updated_at DESC
+       LIMIT 25`,
+    );
+    for (const ord of activeOrders) {
+      try {
+        const detail = await komerceDeliveryService.getOrderDetail(ord.komerce_order_no);
+        const kStatus = detail?.order_status || "";
+        if (isReturnedStatus(kStatus)) {
+          await processOrderReturnInternal(ord.id, {
+            returnShippingCost: detail?.return_cost ?? ord.shipping_cost,
+            reason: `Otomatis dari ekspedisi (${kStatus})`,
+            refundBuyer: true,
+            source: "komerce_auto_sync",
+          });
+        } else if (isDeliveredStatus(kStatus)) {
+          await markOrderDeliveredInternal(ord.id, "komerce_auto_sync");
+        } else if (ord.status === "processing" && isInTransitStatus(kStatus)) {
+          await db.query(
+            "UPDATE orders SET status = 'shipped', shipped_at = COALESCE(shipped_at, NOW()) WHERE id = ? AND status = 'processing'",
+            [ord.id],
+          );
+        }
+      } catch (err) {
+        logger.warn("KOMERCE_DELIVERY", "Background sync skipped order", {
+          order_id: ord.id,
+          error: err.message,
+        });
+      }
+    }
+  } catch (err) {
+    logger.error("KOMERCE_DELIVERY", "syncActiveKomerceShipments failed", {
+      error: err.message,
+    });
+  } finally {
+    syncingKomerceShipments = false;
+  }
 };
 
 const autoGenerateShipmentForOrder = async (
@@ -1018,19 +1453,26 @@ app.post("/api/auth/register", async (req, res) => {
         message: "Username, email, atau nomor telepon sudah digunakan.",
       });
 
+    const normalizedEmail = email.trim().toLowerCase();
     const hash = await bcrypt.hash(password, 10);
     const [result] = await db.query(
       "INSERT INTO users (username, password, name, email, phone, role, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [username, hash, name, email.trim().toLowerCase(), localZero, "pembeli", 0],
+      [username, hash, name, normalizedEmail, localZero, "pembeli", 0],
     );
 
-    await createAndSendOtp(result.insertId, phone, name);
+    const otpRes = await createAndSendOtp(result.insertId, normalizedEmail, name);
 
     res.status(201).json({
       success: true,
       requires_otp: true,
-      message: `Kode verifikasi telah dikirim ke WhatsApp ${phone}.`,
-      data: { id: result.insertId, username, phone_hint: phone },
+      message: otpRes.success
+        ? `Kode verifikasi telah dikirim ke email ${maskEmail(normalizedEmail)}.`
+        : "Akun dibuat, namun pengiriman email OTP gagal. Coba klik Kirim Ulang Kode.",
+      data: {
+        id: result.insertId,
+        username,
+        email_hint: maskEmail(normalizedEmail),
+      },
     });
   } catch (e) {
     console.error(e);
@@ -1108,8 +1550,8 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(400).json({
         success: false,
         requires_otp: true,
-        message: "Akun belum diverifikasi. Silakan verifikasi OTP dulu.",
-        data: { username: u.username, phone_hint: u.phone },
+        message: "Akun belum diverifikasi. Silakan masukkan kode OTP dari email Anda.",
+        data: { username: u.username, email_hint: maskEmail(u.email) },
       });
     }
     res.json(buildAuthResponse(u));
@@ -1189,16 +1631,22 @@ app.post("/api/auth/resend-otp", async (req, res) => {
         .status(400)
         .json({ success: false, message: "Akun sudah diverifikasi." });
     }
-    if (!u.phone)
+    if (!u.email)
       return res
         .status(400)
-        .json({ success: false, message: "Akun belum memiliki nomor WA." });
+        .json({ success: false, message: "Akun belum memiliki alamat email." });
 
-    await createAndSendOtp(u.id, u.phone, u.name);
+    const otpRes = await createAndSendOtp(u.id, u.email, u.name);
+    if (!otpRes.success) {
+      return res.status(502).json({
+        success: false,
+        message: "Gagal mengirim email OTP. Silakan coba beberapa saat lagi.",
+      });
+    }
     res.json({
       success: true,
-      message: "Kode verifikasi baru telah dikirim ke WhatsApp.",
-      data: { phone_hint: u.phone },
+      message: `Kode verifikasi baru telah dikirim ke email ${maskEmail(u.email)}.`,
+      data: { email_hint: maskEmail(u.email) },
     });
   } catch (e) {
     res.status(500).json({
@@ -1208,7 +1656,7 @@ app.post("/api/auth/resend-otp", async (req, res) => {
   }
 });
 
-const createAndSendResetOtp = async (userId, phone, name) => {
+const createAndSendResetOtp = async (userId, email, name) => {
   const code = generateOtp();
 
   await db.query(
@@ -1221,15 +1669,20 @@ const createAndSendResetOtp = async (userId, phone, name) => {
     [userId, code],
   );
 
-  console.log("[RESET OTP] Kirim ke WA:", phone, "Kode:", code);
-  const result = await sendWhatsApp({
-    target: phone,
-    message: waTemplates.resetPassword({ code, name }),
+  const result = await sendEmail({
+    to: email,
+    subject: `${code} adalah kode reset password Happy Shopping Anda`,
+    text: `Halo ${name || "Pengguna"},\n\nKode OTP reset password Happy Shopping Anda adalah: ${code}\n\nKode berlaku 10 menit. Jika Anda tidak meminta reset password, abaikan email ini.`,
+    html: buildOtpEmailHtml({
+      title: "Reset Password Akun",
+      greeting: `Halo${name ? ` ${name}` : ""},`,
+      intro: "Kami menerima permintaan untuk mengatur ulang password akun Happy Shopping Anda. Gunakan kode OTP berikut:",
+      code,
+    }),
   });
 
   if (!result.success) {
-    console.error("[RESET OTP WA GAGAL]", result);
-    console.log(`[RESET OTP FALLBACK] ${name} (${phone}): ${code}`);
+    console.error("[RESET OTP EMAIL GAGAL]", result);
   }
 
   return result;
@@ -1271,22 +1724,21 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     }
 
     const users = lookup.users || [];
-    if (!users.length || users.length > 1 || !users[0].phone) {
+    if (!users.length || users.length > 1 || !users[0].email) {
       return res.json({
         success: true,
         message:
-          "Jika akun terdaftar, kode reset password telah dikirim ke WhatsApp.",
+          "Jika akun terdaftar, kode reset password telah dikirim ke email Anda.",
       });
     }
 
     const u = users[0];
-    await createAndSendResetOtp(u.id, u.phone, u.name);
+    await createAndSendResetOtp(u.id, u.email, u.name);
 
     res.json({
       success: true,
-      message:
-        "Jika akun terdaftar, kode reset password telah dikirim ke WhatsApp.",
-      data: { phone_hint: u.phone },
+      message: `Kode reset password telah dikirim ke email ${maskEmail(u.email)}.`,
+      data: { email_hint: maskEmail(u.email) },
     });
   } catch (e) {
     console.error("[FORGOT PASSWORD ERROR]", e);
@@ -3140,11 +3592,11 @@ app.patch(
           .status(403)
           .json({ success: false, message: "Akses ditolak." });
 
-      if (["cancelled", "completed"].includes(order.status)) {
+      if (["cancelled", "completed", "returned"].includes(order.status)) {
         await conn.rollback();
         return res.status(400).json({
           success: false,
-          message: "Pesanan yang sudah selesai atau dibatalkan tidak dapat diubah lagi.",
+          message: "Pesanan yang sudah selesai, diretur, atau dibatalkan tidak dapat diubah lagi.",
         });
       }
 
@@ -3428,39 +3880,29 @@ app.get("/api/orders/:id/tracking", authenticateToken, async (req, res) => {
       }
     }
 
-    if (tracking.delivered && order.status === "shipped") {
-      const conn = await db.getConnection();
-      try {
-        await conn.beginTransaction();
-        const [locked] = await conn.query(
-          "SELECT * FROM orders WHERE id = ? FOR UPDATE",
-          [order.id],
-        );
-        if (locked.length && locked[0].status === "shipped") {
-          if (locked[0].payment_type === "cod" && locked[0].payment_status !== "paid") {
-            await conn.query(
-              "UPDATE orders SET status = 'delivered', payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE id = ?",
-              [order.id],
-            );
-            locked[0].payment_status = "paid";
-          } else {
-            await conn.query(
-              "UPDATE orders SET status = 'delivered' WHERE id = ?",
-              [order.id],
-            );
-          }
-          await releaseSellerPayout(conn, { ...locked[0], status: "delivered" });
-        }
-        await conn.commit();
-      } catch (err) {
-        await conn.rollback();
-        logger.error("SHIPPING", "Failed auto-updating delivered status", {
-          order_id: order.id,
-          error: err.message,
-        });
-      } finally {
-        conn.release();
-      }
+    const detectedStatus =
+      tracking.status ||
+      tracking.delivery_status?.status ||
+      komerceDetail?.order_status ||
+      "";
+
+    // Auto-deteksi RETURN / RTS langsung dari status kurir / Komerce
+    if (
+      isReturnedStatus(detectedStatus) &&
+      ["processing", "shipped", "delivered"].includes(order.status) &&
+      !order.return_fee_charged
+    ) {
+      await processOrderReturnInternal(order.id, {
+        returnShippingCost: komerceDetail?.return_cost ?? order.shipping_cost,
+        reason: `Otomatis terdeteksi Return/RTS dari kurir (${detectedStatus})`,
+        refundBuyer: true,
+        source: "tracking_auto_rts",
+      });
+    } else if (
+      (tracking.delivered || isDeliveredStatus(detectedStatus)) &&
+      order.status === "shipped"
+    ) {
+      await markOrderDeliveredInternal(order.id, "tracking_auto_delivered");
     }
 
     res.json({
@@ -3696,7 +4138,7 @@ app.patch(
 
       res.json({
         success: true,
-        message: "Pesanan selesai! Dana telah dicairkan ke penjual.",
+        message: "Pesanan selesai! Dana bersih (setelah potongan biaya platform) telah dicairkan ke penjual.",
       });
     } catch (e) {
       await conn.rollback();
@@ -3710,6 +4152,206 @@ app.patch(
   },
 );
 
+// Webhook Status Pengiriman Komerce / Ekspedisi (otomatis RTS/Return -> potong saldo seller, Delivered -> cairkan saldo seller)
+const handleKomerceShippingWebhook = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const komerceOrderNo = String(
+      body.order_no || body.data?.order_no || "",
+    ).trim();
+    const awb = String(
+      body.awb || body.cnote || body.airway_bill || body.data?.awb || "",
+    ).trim();
+    const rawStatus = String(
+      body.order_status ||
+        body.status ||
+        body.last_status ||
+        body.data?.order_status ||
+        body.data?.status ||
+        "",
+    ).trim();
+    const returnCostFromWebhook =
+      body.return_cost ?? body.rts_cost ?? body.data?.return_cost;
+
+    logger.info("KOMERCE_WEBHOOK", "Incoming shipping webhook", {
+      komerceOrderNo,
+      awb,
+      rawStatus,
+    });
+
+    if (!komerceOrderNo && !awb) {
+      return res
+        .status(400)
+        .json({ success: false, message: "order_no atau awb wajib ada." });
+    }
+
+    const [orders] = await db.query(
+      "SELECT * FROM orders WHERE (komerce_order_no = ? AND ? != '') OR (tracking_number = ? AND ? != '') LIMIT 1",
+      [komerceOrderNo, komerceOrderNo, awb, awb],
+    );
+    if (!orders.length) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Order tidak ditemukan." });
+    }
+
+    const order = orders[0];
+    let action = "ignored";
+
+    if (isReturnedStatus(rawStatus)) {
+      const ret = await processOrderReturnInternal(order.id, {
+        returnShippingCost: returnCostFromWebhook ?? order.shipping_cost,
+        reason: `Otomatis dari webhook ekspedisi (${rawStatus})`,
+        refundBuyer: true,
+        source: "komerce_webhook",
+      });
+      action = ret.ok ? "returned_and_charged_seller" : "already_returned";
+    } else if (isDeliveredStatus(rawStatus)) {
+      await markOrderDeliveredInternal(order.id, "komerce_webhook");
+      action = "delivered_and_released_payout";
+    } else if (order.status === "processing" && isInTransitStatus(rawStatus)) {
+      await db.query(
+        "UPDATE orders SET status = 'shipped', shipped_at = COALESCE(shipped_at, NOW()) WHERE id = ? AND status = 'processing'",
+        [order.id],
+      );
+      action = "shipped";
+    }
+
+    res.json({
+      success: true,
+      message: "Webhook pengiriman berhasil diproses.",
+      data: {
+        order_id: order.id,
+        order_number: order.order_number,
+        action,
+      },
+    });
+  } catch (e) {
+    logger.error("KOMERCE_WEBHOOK", "Shipping webhook error", {
+      error: e.message,
+    });
+    res.status(500).json({
+      success: false,
+      message: "Gagal memproses webhook pengiriman.",
+    });
+  }
+};
+
+app.post("/api/shipping/komerce/webhook", handleKomerceShippingWebhook);
+app.post("/api/shipping/webhook", handleKomerceShippingWebhook);
+
+// Pembeli mengajukan komplain/retur barang (salah kirim, rusak, tidak sesuai deskripsi, dll)
+app.post(
+  "/api/orders/:id/request-return",
+  authenticateToken,
+  authorizeRoles(...MEMBER_ROLES),
+  async (req, res) => {
+    try {
+      const [orders] = await db.query("SELECT * FROM orders WHERE id = ?", [
+        req.params.id,
+      ]);
+      if (!orders.length) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Order tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (order.buyer_id !== req.user.id) {
+        return res
+          .status(403)
+          .json({ success: false, message: "Akses ditolak." });
+      }
+      if (!["shipped", "delivered"].includes(order.status)) {
+        return res.status(400).json({
+          success: false,
+          message: "Retur hanya dapat diajukan saat pesanan dikirim atau baru diterima.",
+        });
+      }
+      const reason = String(req.body?.reason || "").trim().slice(0, 500);
+      if (!reason) {
+        return res.status(400).json({
+          success: false,
+          message: "Pilih atau isi alasan retur terlebih dahulu.",
+        });
+      }
+
+      await db.query(
+        "UPDATE orders SET return_requested = 1, return_reason = ? WHERE id = ?",
+        [reason, order.id],
+      );
+
+      logger.info("ORDER", "Buyer requested return", {
+        order_id: order.id,
+        order_number: order.order_number,
+        buyer_id: req.user.id,
+        reason,
+      });
+
+      res.json({
+        success: true,
+        message: "Pengajuan retur berhasil dikirim. Admin akan memverifikasi & memproses retur.",
+      });
+    } catch (e) {
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal mengajukan retur.",
+      });
+    }
+  },
+);
+
+// Return / RTS Order (biaya return dibebankan ke saldo seller)
+app.post(
+  "/api/orders/:id/return",
+  authenticateToken,
+  authorizeRoles(...MEMBER_ROLES, "admin"),
+  async (req, res) => {
+    try {
+      const [orders] = await db.query("SELECT seller_id FROM orders WHERE id = ?", [
+        req.params.id,
+      ]);
+      if (!orders.length) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Order tidak ditemukan." });
+      }
+      if (req.user.role !== "admin" && orders[0].seller_id !== req.user.id) {
+        return res
+          .status(403)
+          .json({ success: false, message: "Akses ditolak." });
+      }
+
+      const result = await processOrderReturnInternal(req.params.id, {
+        returnShippingCost: req.body?.return_shipping_cost,
+        reason: req.body?.reason,
+        refundBuyer: req.body?.refund_buyer !== false,
+        source: req.user.role === "admin" ? "admin_return" : "seller_return",
+      });
+
+      if (!result.ok) {
+        return res
+          .status(result.statusCode || 400)
+          .json({ success: false, message: result.message });
+      }
+
+      const cost = result.data.return_shipping_cost;
+      res.json({
+        success: true,
+        message:
+          cost > 0
+            ? `Order ditandai Return. Biaya return Rp ${cost.toLocaleString("id-ID")} otomatis dibebankan ke saldo seller.`
+            : "Order ditandai Return dan stok dikembalikan.",
+        data: result.data,
+      });
+    } catch (e) {
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal memproses return pesanan.",
+      });
+    }
+  },
+);
+
 // Seller dashboard stats
 app.get(
   "/api/seller/dashboard",
@@ -3718,8 +4360,15 @@ app.get(
   async (req, res) => {
     const sellerId = req.user.id;
     const [[rev]] = await db.query(
-      `SELECT COALESCE(SUM(product_total),0) as total_revenue, COUNT(*) as total_orders
-     FROM orders WHERE seller_id = ? AND status NOT IN ('cancelled')`,
+      `SELECT COALESCE(SUM(product_total),0) as total_revenue,
+              COALESCE(SUM(platform_fee_amount),0) as total_platform_fee,
+              COUNT(*) as total_orders
+       FROM orders WHERE seller_id = ? AND status NOT IN ('cancelled', 'returned')`,
+      [sellerId],
+    );
+    const [[retStats]] = await db.query(
+      `SELECT COUNT(*) as returned_orders, COALESCE(SUM(return_shipping_cost),0) as total_return_fees
+       FROM orders WHERE seller_id = ? AND status = 'returned'`,
       [sellerId],
     );
     const [[pending]] = await db.query(
@@ -3736,14 +4385,19 @@ app.get(
     );
     const [recent] = await db.query(
       `SELECT DATE(order_date) as date, SUM(product_total) as revenue, COUNT(*) as orders
-     FROM orders WHERE seller_id = ? AND status NOT IN ('cancelled') AND order_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-     GROUP BY DATE(order_date) ORDER BY date`,
+       FROM orders WHERE seller_id = ? AND status NOT IN ('cancelled', 'returned') AND order_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+       GROUP BY DATE(order_date) ORDER BY date`,
       [sellerId],
     );
+    const platformFeePercent = await getPlatformFeePercent(db);
     res.json({
       success: true,
       data: {
         total_revenue: parseFloat(rev.total_revenue),
+        total_platform_fee: parseFloat(rev.total_platform_fee || 0),
+        total_return_fees: parseFloat(retStats?.total_return_fees || 0),
+        returned_orders: Number(retStats?.returned_orders || 0),
+        platform_fee_percent: platformFeePercent,
         total_orders: rev.total_orders,
         pending_orders: pending.c,
         total_products: products.c,
@@ -4530,7 +5184,15 @@ app.get(
       'SELECT COUNT(*) as total, SUM(role="seller") as sellers, SUM(role="pembeli") as buyers FROM users',
     );
     const [[orders]] = await db.query(
-      'SELECT COUNT(*) as total, COALESCE(SUM(total_amount),0) as revenue FROM orders WHERE status NOT IN ("cancelled")',
+      `SELECT COUNT(*) as total,
+              COALESCE(SUM(total_amount),0) as revenue,
+              COALESCE(SUM(platform_fee_amount),0) as total_platform_fee
+       FROM orders WHERE status NOT IN ("cancelled", "returned")`,
+    );
+    const [[returns]] = await db.query(
+      `SELECT COUNT(*) as total_returned,
+              COALESCE(SUM(return_shipping_cost),0) as total_return_fees
+       FROM orders WHERE status = "returned"`,
     );
     const [[products]] = await db.query(
       "SELECT COUNT(*) as total FROM products",
@@ -4538,11 +5200,20 @@ app.get(
     const [[pendingTopup]] = await db.query(
       'SELECT COUNT(*) as c FROM topup_requests WHERE status = "pending"',
     );
+    const platformFeePercent = await getPlatformFeePercent(db);
     res.json({
       success: true,
       data: {
         users,
-        orders,
+        orders: {
+          ...orders,
+          total_platform_fee: parseFloat(orders.total_platform_fee || 0),
+        },
+        returns: {
+          total_returned: Number(returns?.total_returned || 0),
+          total_return_fees: parseFloat(returns?.total_return_fees || 0),
+        },
+        platform_fee_percent: platformFeePercent,
         products: products.total,
         pending_topup: pendingTopup.c,
       },
@@ -4773,6 +5444,9 @@ Promise.all([
     app.listen(PORT, () =>
       console.log(`Happy Shopping API running on port ${PORT}`),
     );
+    // Auto-sync status pengiriman Komerce tiap 15 menit (otomatis deteksi Delivered & Return/RTS)
+    const syncTimer = setInterval(syncActiveKomerceShipments, 15 * 60 * 1000);
+    if (typeof syncTimer.unref === "function") syncTimer.unref();
   })
   .catch((e) => {
     console.error("Failed to init database:");

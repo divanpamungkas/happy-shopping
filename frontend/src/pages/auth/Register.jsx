@@ -24,9 +24,9 @@ export default function Register() {
     try {
       const res = await post(API_ENDPOINTS.AUTH.REGISTER, form);
       if (res.requires_otp) {
-        setEmailHint(res.data?.phone_hint || res.data?.email_hint || 'WhatsApp Anda');
+        setEmailHint(res.data?.email_hint || form.email || 'email Anda');
         setStep('otp');
-        toast.success(res.message || 'Kode verifikasi telah dikirim');
+        toast.success(res.message || 'Kode verifikasi telah dikirim ke email Anda');
         return;
       }
       toast.success('Registrasi berhasil! Silakan login.');
@@ -127,9 +127,9 @@ export default function Register() {
             </>
           ) : (
             <>
-              <h1 className="text-2xl font-bold">Verifikasi Email</h1>
-              <p className="mt-1 text-sm text-gray-500">
-                Kode verifikasi telah dikirim ke <span className="font-medium">{emailHint}</span>
+              <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">Verifikasi Email</h1>
+              <p className="mt-1 text-xs leading-relaxed text-gray-500 sm:text-sm">
+                Kode OTP 6 digit telah dikirim ke email <span className="font-semibold text-gray-800">{emailHint}</span>. Cek kotak masuk atau folder Spam.
               </p>
               <form onSubmit={handleVerifyOtp} className="mt-6 space-y-4">
                 <input

@@ -25,6 +25,7 @@ const statusBadge = {
   delivered: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   completed: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   cancelled: 'border-red-200 bg-red-50 text-red-700',
+  returned: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
 const statusLabel = {
@@ -34,6 +35,7 @@ const statusLabel = {
   delivered: 'Terkirim',
   completed: 'Selesai',
   cancelled: 'Dibatalkan',
+  returned: 'Return / RTS',
 };
 
 export default function AdminDashboard() {
@@ -87,15 +89,15 @@ export default function AdminDashboard() {
         <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">
-              Total Omset
+              Pendapatan Fee ({data.platform_fee_percent ?? 5}%)
             </span>
-            <DollarSign size={16} className="text-primary-600" />
+            <DollarSign size={16} className="text-emerald-600" />
           </div>
-          <p className="price-text mt-2 text-xl font-extrabold text-gray-900 sm:text-2xl">
-            {formatCurrency(data.orders?.revenue || 0)}
+          <p className="price-text mt-2 text-xl font-extrabold text-emerald-700 sm:text-2xl">
+            {formatCurrency(data.orders?.total_platform_fee || 0)}
           </p>
           <p className="mt-1 text-[11px] text-gray-500">
-            Dari {data.orders?.total || 0} total pesanan
+            Omset: {formatCurrency(data.orders?.revenue || 0)} • Return: {data.returns?.total_returned || 0}
           </p>
         </div>
 

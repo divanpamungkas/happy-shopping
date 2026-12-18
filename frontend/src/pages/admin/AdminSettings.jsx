@@ -8,6 +8,7 @@ import PaymentMethodManager from '../../components/admin/PaymentMethodManager';
 const SETTING_FIELDS = [
   { key: 'site_name', label: 'Nama Marketplace', placeholder: 'Happy Shopping' },
   { key: 'site_tagline', label: 'Tagline Situs', placeholder: 'Belanja Online Terpercaya' },
+  { key: 'marketplace_commission_rate', label: 'Biaya Platform ke Seller (%)', placeholder: '5' },
   { key: 'contact_email', label: 'Email Kontak', placeholder: 'support@happyshoppingindo.com' },
   { key: 'contact_phone', label: 'No. Telepon / WA CS', placeholder: '08xxxxxxxxxx' },
   { key: 'shipping_origin', label: 'Origin Pengiriman Default (ID)', placeholder: '5242' },

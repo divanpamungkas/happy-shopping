@@ -50,6 +50,8 @@ export const API_ENDPOINTS = {
     GENERATE_AWB: (id) => `/orders/${id}/generate-awb`,
     LABEL: (id) => `/orders/${id}/label`,
     CONFIRM_RECEIVED: (id) => `/orders/${id}/confirm-received`,
+    REQUEST_RETURN: (id) => `/orders/${id}/request-return`,
+    RETURN: (id) => `/orders/${id}/return`,
     CREATE: "/orders",
   },
   SHIPPING: {

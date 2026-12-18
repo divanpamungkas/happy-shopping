@@ -357,6 +357,21 @@ const getOrderDetail = async (orderNo) => {
   return res?.data || null;
 };
 
+const cancelOrder = async (orderNo) => {
+  const cleanOrderNo = String(orderNo || "").trim();
+  if (!cleanOrderNo) {
+    throw new Error("order_no wajib diisi untuk membatalkan pesanan Komerce.");
+  }
+  const res = await komerceRequest("PUT", "/order/api/v1/orders/cancel", {
+    body: { order_no: cleanOrderNo },
+  });
+  logger.info("KOMERCE_DELIVERY", "Order cancelled in Komerce", {
+    order_no: cleanOrderNo,
+    response: res?.meta || res,
+  });
+  return res?.data ?? res?.meta ?? null;
+};
+
 const trackHistoryAwb = async ({ shipping, airwayBill }) => {
   const courier = normalizeCourierCode(shipping);
   const res = await komerceRequest(
@@ -446,7 +461,13 @@ const buildStorePayload = ({
   const shipCost = Math.round(
     Number(tariff?.shipping_cost || order.shipping_cost || 10000),
   );
-  const grandTotal = productTotal + shipCost;
+  const serviceFee = Math.round(Number(tariff?.service_fee || 0));
+  const tariffGrandTotal = Math.round(Number(tariff?.grandtotal || 0));
+  // Sesuai validasi Komerce UAT: grand_total & cod_value harus sama dengan hasil calculate (termasuk service_fee COD) dan >= shipping_cost
+  const grandTotal =
+    tariffGrandTotal >= shipCost
+      ? tariffGrandTotal
+      : productTotal + shipCost + (isCod ? serviceFee : 0);
 
   const orderDetails = (items && items.length ? items : [
     {
@@ -502,7 +523,7 @@ const buildStorePayload = ({
     payment_method: isCod ? "COD" : "BANK TRANSFER",
     shipping_cost: shipCost,
     shipping_cashback: Math.round(Number(tariff.shipping_cashback || 0)),
-    service_fee: Math.round(Number(tariff.service_fee || 0)),
+    service_fee: serviceFee,
     additional_cost: 0,
     grand_total: grandTotal,
     cod_value: isCod ? grandTotal : 0,
@@ -683,6 +704,7 @@ module.exports = {
   storeOrder,
   requestPickup,
   getOrderDetail,
+  cancelOrder,
   trackHistoryAwb,
   printLabel,
   createAutomaticShipment,

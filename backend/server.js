@@ -3676,7 +3676,32 @@ app.patch(
       }
 
       await conn.commit();
-      res.json({ success: true, message: "Status order diperbarui." });
+
+      let komerceCancelStatus = null;
+      if (
+        status === "cancelled" &&
+        order.komerce_order_no &&
+        komerceDeliveryService.isConfigured()
+      ) {
+        try {
+          await komerceDeliveryService.cancelOrder(order.komerce_order_no);
+          komerceCancelStatus = "cancelled";
+        } catch (cancelErr) {
+          komerceCancelStatus = `failed: ${cancelErr.message}`;
+          logger.warn("KOMERCE_DELIVERY", "Failed cancelling Komerce order on local cancel", {
+            order_id: order.id,
+            order_number: order.order_number,
+            komerce_order_no: order.komerce_order_no,
+            error: cancelErr.message,
+          });
+        }
+      }
+
+      res.json({
+        success: true,
+        message: "Status order diperbarui.",
+        ...(komerceCancelStatus ? { komerce_cancel: komerceCancelStatus } : {}),
+      });
     } catch (e) {
       await conn.rollback();
       res.status(500).json({ success: false, message: e.message });

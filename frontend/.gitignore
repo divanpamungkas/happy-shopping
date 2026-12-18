@@ -5,3 +5,5 @@ frontend/.env
 backend/logs/
 backend/uploads-happy-shopping/labels/
 frontend/dist/
+backend/logs/error.log
+backend/logs/integration.log

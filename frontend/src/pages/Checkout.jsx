@@ -359,10 +359,17 @@ export default function Checkout() {
     Promise.all(
       sellerIds.map(async (sellerId) => {
         const group = sellerGroups[sellerId];
+        const groupSubtotal = group.items.reduce(
+          (sum, it) => sum + (parseFloat(it.price) || 0) * (it.quantity || 1),
+          0,
+        );
         const res = await post(API_ENDPOINTS.SHIPPING.COST, {
           destination: destinationId,
+          destination_label: destinationLabel,
           destination_type: destinationType,
           weight: group.weight,
+          item_value: groupSubtotal,
+          is_cod: paymentType === "cod",
           seller_id: sellerId,
           courier: "jne:sicepat:ide:sap",
         });

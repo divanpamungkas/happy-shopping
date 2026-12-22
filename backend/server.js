@@ -2752,7 +2752,10 @@ app.post("/api/shipping/cost", async (req, res) => {
   try {
     const {
       destination,
+      destination_label,
       weight,
+      item_value,
+      is_cod,
       origin,
       seller_id,
       courier,
@@ -2765,13 +2768,15 @@ app.post("/api/shipping/cost", async (req, res) => {
         .json({ success: false, message: "Destinasi wajib diisi." });
     }
     let originId = origin || null;
+    let sellerRow = null;
     const defaultOrigin = getDefaultShippingOrigin();
     if (seller_id) {
       const [s] = await db.query(
-        "SELECT store_origin_id FROM users WHERE id = ?",
+        "SELECT store_origin_id, store_origin_label, store_district_name, store_city_name, store_address FROM users WHERE id = ?",
         [seller_id],
       );
-      originId = s[0]?.store_origin_id || defaultOrigin || null;
+      sellerRow = s[0] || null;
+      originId = sellerRow?.store_origin_id || defaultOrigin || null;
       if (!originId) {
         return res.json({ success: true, shipping_available: false, data: [] });
       }
@@ -2784,10 +2789,94 @@ app.post("/api/shipping/cost", async (req, res) => {
       });
     }
 
+    const weightGram = Math.max(1, Math.ceil(parseFloat(weight) || 100));
+
+    // Prioritaskan tarif resmi Komerce Delivery (termasuk ID Express Reguler, IDTruck, SiCepat GOKIL, JNE JTR, SAP DRGREG)
+    if (komerceDeliveryService.isConfigured() && destination_label) {
+      try {
+        const cfg = komerceDeliveryService.getConfig();
+        const [shipperDestId, receiverDestId] = await Promise.all([
+          komerceDeliveryService.resolveDestinationId({
+            label:
+              sellerRow?.store_origin_label ||
+              sellerRow?.store_district_name ||
+              sellerRow?.store_city_name,
+            address: sellerRow?.store_address,
+            fallbackId: cfg.defaultOriginId,
+          }),
+          komerceDeliveryService.resolveDestinationId({
+            label: destination_label,
+            fallbackId: null,
+          }),
+        ]);
+
+        if (shipperDestId && receiverDestId) {
+          const weightKg = Number(Math.max(0.1, weightGram / 1000).toFixed(2));
+          const komTariffs = await komerceDeliveryService.calculateTariff({
+            shipperDestinationId: shipperDestId,
+            receiverDestinationId: receiverDestId,
+            weightKg,
+            itemValue: Math.max(10000, Math.round(Number(item_value) || 50000)),
+            isCod: Boolean(is_cod),
+          });
+
+          if (Array.isArray(komTariffs) && komTariffs.length > 0) {
+            const mapCourierCode = (name) => {
+              const u = String(name || "").trim().toUpperCase();
+              if (u.includes("IDEXPRESS") || u === "IDE") return "ide";
+              if (u.includes("SICEPAT")) return "sicepat";
+              if (u.includes("JNE")) return "jne";
+              if (u.includes("SAP")) return "sap";
+              if (u.includes("JNT")) return "jnt";
+              if (u.includes("NINJA")) return "ninja";
+              return u.toLowerCase();
+            };
+
+            const mapped = komTariffs
+              .map((t) => {
+                const code = mapCourierCode(t.shipping_name);
+                const svc = t.service_name || "REG";
+                const isCargo = /TRUCK|JTR|GOKIL|CARGO|DRG/i.test(svc);
+                return {
+                  code,
+                  name: t.shipping_name || code.toUpperCase(),
+                  service: svc,
+                  description: isCargo
+                    ? `${t.shipping_name} Kargo / Truck (${svc})`
+                    : `${t.shipping_name} ${svc}`,
+                  cost: Math.round(
+                    Number(t.shipping_cost_net ?? t.shipping_cost) || 0,
+                  ),
+                  etd: t.etd || "-",
+                  is_cod: Boolean(t.is_cod),
+                };
+              })
+              .filter((x) => x.cost > 0)
+              .sort((a, b) => a.cost - b.cost);
+
+            if (mapped.length > 0) {
+              return res.json({
+                success: true,
+                shipping_available: true,
+                source: "komerce_delivery",
+                couriers: [...new Set(mapped.map((m) => m.code))],
+                data: mapped,
+              });
+            }
+          }
+        }
+      } catch (komErr) {
+        logger.warn("SHIPPING", "Komerce tariff fallback to RajaOngkir cost", {
+          destination_label,
+          error: komErr.message,
+        });
+      }
+    }
+
     const data = await rajaOngkirService.calculateCost({
       origin: String(originId),
       destination: String(destination),
-      weight: Math.max(1, Math.ceil(parseFloat(weight) || 100)),
+      weight: weightGram,
       couriers: courier || rajaOngkirService.SUPPORTED_COURIERS,
       originType: origin_type,
       destinationType: destination_type || "district",
@@ -2796,6 +2885,7 @@ app.post("/api/shipping/cost", async (req, res) => {
     res.json({
       success: true,
       shipping_available: true,
+      source: "rajaongkir_cost",
       couriers: rajaOngkirService.SUPPORTED_COURIERS,
       data,
     });

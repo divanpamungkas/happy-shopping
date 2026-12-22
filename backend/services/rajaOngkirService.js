@@ -306,7 +306,6 @@ const calculateCost = async ({
     destination: finalDest,
     weight: String(finalWeight),
     courier: courierList.join(":"),
-    price: "lowest",
   };
 
   const primaryPath =

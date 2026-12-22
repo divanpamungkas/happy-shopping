@@ -1,7 +1,7 @@
 const https = require("https");
 const logger = require("../utils/logger");
 
-const SUPPORTED_COURIERS = ["jne", "jnt", "sicepat", "ide", "sap"];
+const SUPPORTED_COURIERS = ["jne", "sicepat", "ide", "sap"];
 
 const getConfig = () => {
   const apiKey = (

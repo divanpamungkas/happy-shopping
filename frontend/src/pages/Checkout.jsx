@@ -364,7 +364,7 @@ export default function Checkout() {
           destination_type: destinationType,
           weight: group.weight,
           seller_id: sellerId,
-          courier: "jne:jnt:sicepat:ide:sap",
+          courier: "jne:sicepat:ide:sap",
         });
 
         if (res.shipping_available === false) {
@@ -397,6 +397,7 @@ export default function Checkout() {
         if (cancelled) return;
         setShippingServices(nextServices);
         setShippingOptions(nextOptions);
+        setCourierFilter("all");
       })
       .catch((err) => {
         if (cancelled) return;
@@ -766,7 +767,7 @@ export default function Checkout() {
                   </div>
                 </div>
                 <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-[11px] font-semibold text-primary-700">
-                  JNE • J&amp;T • SiCepat • ID Express • Truck
+                  JNE • SiCepat • ID Express • SAP • Truck
                 </span>
               </div>
 
@@ -906,7 +907,7 @@ export default function Checkout() {
                 {loadingShip && (
                   <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-gray-200 py-6 text-sm text-gray-500">
                     <Loader2 className="animate-spin text-primary-600" size={18} />
-                    <span>Menghitung tarif JNE, J&amp;T, SiCepat, ID Express &amp; Truck...</span>
+                    <span>Menghitung tarif ekspedisi yang tersedia ke tujuan Anda...</span>
                   </div>
                 )}
 
@@ -917,17 +918,25 @@ export default function Checkout() {
                   </div>
                 )}
 
-                {!loadingShip && destinationId && (
+                {!loadingShip && destinationId && (() => {
+                  const flatServices = Object.values(shippingServices).flat();
+                  const availableCodes = new Set(flatServices.map((s) => s.code));
+                  const hasTruck = flatServices.some((s) => isTruckService(s));
+                  const dynamicTabs = [
+                    { key: "all", label: "Semua Kurir" },
+                    ...[
+                      { key: "jne", label: "JNE" },
+                      { key: "sicepat", label: "SiCepat" },
+                      { key: "ide", label: "ID Express" },
+                      { key: "sap", label: "SAP" },
+                    ].filter((t) => availableCodes.has(t.key)),
+                    ...(hasTruck ? [{ key: "truck", label: "Truck / Kargo" }] : []),
+                  ];
+
+                  return (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {[
-                        { key: "all", label: "Semua Kurir" },
-                        { key: "jne", label: "JNE" },
-                        { key: "jnt", label: "J&T" },
-                        { key: "sicepat", label: "SiCepat" },
-                        { key: "ide", label: "ID Express" },
-                        { key: "truck", label: "Truck / Kargo" },
-                      ].map((tab) => (
+                      {dynamicTabs.map((tab) => (
                         <button
                           key={tab.key}
                           type="button"
@@ -1035,7 +1044,8 @@ export default function Checkout() {
                       );
                     })}
                   </div>
-                )}
+                  );
+                })()}
               </div>
             </section>
 

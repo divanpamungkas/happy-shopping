@@ -102,7 +102,8 @@ const normalizeCourierCode = (courier) => {
   if (c.includes("JNE")) return "JNE";
   if (c.includes("NINJA")) return "NINJA";
   if (c.includes("ANTERAJA")) return "ANTERAJA";
-  if (c.includes("IDEXPRESS") || c === "IDE") return "IDEXPRESS";
+  if (c.includes("IDEXPRESS") || c === "IDE" || c.includes("IDTRUCK") || c === "TRUCK") return "IDEXPRESS";
+  if (c.includes("SPX") || c.includes("SHOPEE")) return "SPX";
   if (c.includes("SAP")) return "SAP";
   if (c.includes("LION")) return "LION";
   return c;
@@ -632,37 +633,63 @@ const createAutomaticShipment = async ({ order, seller, items, uploadDir }) => {
     };
   };
 
-  let result = await attemptBooking({
-    originId: shipperDestId,
-    destId: receiverDestId,
-    courier: order.shipping_courier || "JNE",
-    service: order.shipping_service || "REG",
-  });
+  let result = null;
+  let primaryError = null;
+  try {
+    result = await attemptBooking({
+      originId: shipperDestId,
+      destId: receiverDestId,
+      courier: order.shipping_courier || "JNE",
+      service: order.shipping_service || "REG",
+    });
+  } catch (err) {
+    primaryError = err;
+    if (!cfg.sandboxFallback) {
+      throw err;
+    }
+    logger.warn(
+      "KOMERCE_DELIVERY",
+      "Primary Sandbox booking failed; retrying with Sandbox JNE fallback",
+      {
+        order_number: order.order_number,
+        original_courier: order.shipping_courier,
+        original_service: order.shipping_service,
+        original_origin: shipperDestId,
+        error: err.message,
+      },
+    );
+  }
   let sandboxFallbackUsed = false;
 
   // Di Komerce Sandbox, pickup + AWB hanya disimulasikan untuk JNE & origin Jabodetabek.
   // Di Production, fallback ini TIDAK pernah berjalan (selalu pakai kurir & alamat asli).
-  if (!result.awb && cfg.sandboxFallback) {
-    logger.warn(
-      "KOMERCE_DELIVERY",
-      "Sandbox pickup returned no AWB for courier/origin; retrying with Sandbox JNE fallback",
-      {
-        order_number: order.order_number,
-        original_order_no: result.komerceOrderNo,
-        original_courier: result.courierUsed,
-        original_origin: shipperDestId,
-      },
-    );
+  if ((!result || !result.awb) && cfg.sandboxFallback) {
+    if (result && !result.awb) {
+      logger.warn(
+        "KOMERCE_DELIVERY",
+        "Sandbox pickup returned no AWB for courier/origin; retrying with Sandbox JNE fallback",
+        {
+          order_number: order.order_number,
+          original_order_no: result.komerceOrderNo,
+          original_courier: result.courierUsed,
+          original_origin: shipperDestId,
+        },
+      );
+    }
     const fallbackResult = await attemptBooking({
       originId: SANDBOX_FALLBACK_ORIGIN_ID,
       destId: receiverDestId,
       courier: "JNE",
       service: "REG",
     });
-    if (fallbackResult.awb) {
+    if (fallbackResult.awb || !result) {
       result = fallbackResult;
       sandboxFallbackUsed = true;
     }
+  }
+
+  if (!result) {
+    throw primaryError || new Error("Gagal membuat pengiriman di Komerce.");
   }
 
   let labelUrl = null;

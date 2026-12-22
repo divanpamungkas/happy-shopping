@@ -31,3 +31,13 @@ export const uploadFile = async (file) => {
   const { data } = await api.post('/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
   return data.data.url;
 };
+
+export const uploadVideo = async (file) => {
+  const fd = new FormData();
+  fd.append('file', file);
+  const { data } = await api.post('/upload/video', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
+  });
+  return data.data.url;
+};

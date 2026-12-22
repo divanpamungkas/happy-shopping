@@ -12,10 +12,14 @@ import {
   Search,
   Printer,
   Sparkles,
+  ShieldAlert,
+  Camera,
+  Video,
+  ExternalLink,
 } from "lucide-react";
-import { get, patch, post } from "../../utils/request";
+import { get, patch, post, uploadFile, uploadVideo } from "../../utils/request";
 import { API_CONFIG, API_ENDPOINTS } from "../../utils/endpoints";
-import { formatCurrency, formatDate } from "../../utils/api";
+import { assetUrl, formatCurrency, formatDate } from "../../utils/api";
 import useDebounce from "../../hooks/useDebounce";
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Pagination from "../../components/ui/Pagination";
@@ -26,6 +30,10 @@ const COURIERS = [
   { value: "jne", label: "JNE" },
   { value: "jnt", label: "J&T Express" },
   { value: "sicepat", label: "SiCepat" },
+  { value: "ide", label: "ID Express" },
+  { value: "truck", label: "ID Truck / Kargo" },
+  { value: "spx", label: "SPX Express" },
+  { value: "sap", label: "SAP Express" },
 ];
 
 const statusColors = {
@@ -100,6 +108,91 @@ export default function SellerOrders() {
   const [trackError, setTrackError] = useState("");
   const [generatingId, setGeneratingId] = useState(null);
   const [printingId, setPrintingId] = useState(null);
+
+  const [appealModal, setAppealModal] = useState({
+    open: false,
+    order: null,
+    reason: "",
+    resi_photo: "",
+    item_photo: "",
+    packing_video: "",
+    uploading: { resi: false, item: false, video: false },
+    submitting: false,
+  });
+
+  const handleUploadAppealMedia = async (field, file) => {
+    if (!file) return;
+    if (field === "video" && file.size > 50 * 1024 * 1024) {
+      return toast.error("Ukuran video packing maksimal 50MB.");
+    }
+    setAppealModal((m) => ({
+      ...m,
+      uploading: { ...m.uploading, [field]: true },
+    }));
+    try {
+      const url =
+        field === "video" ? await uploadVideo(file) : await uploadFile(file);
+      const targetKey =
+        field === "resi"
+          ? "resi_photo"
+          : field === "item"
+            ? "item_photo"
+            : "packing_video";
+      setAppealModal((m) => ({
+        ...m,
+        [targetKey]: url,
+        uploading: { ...m.uploading, [field]: false },
+      }));
+      toast.success("Bukti berhasil diupload.");
+    } catch (err) {
+      toast.error(err.message || "Gagal mengupload bukti.");
+      setAppealModal((m) => ({
+        ...m,
+        uploading: { ...m.uploading, [field]: false },
+      }));
+    }
+  };
+
+  const handleSubmitAppeal = async (e) => {
+    e.preventDefault();
+    if (!appealModal.order) return;
+    if (!appealModal.resi_photo) {
+      return toast.error("Upload foto resi saat barang diterima terlebih dahulu.");
+    }
+    if (!appealModal.item_photo) {
+      return toast.error("Upload foto barang yang dikembalikan terlebih dahulu.");
+    }
+    if (!appealModal.packing_video) {
+      return toast.error("Upload video packing terlebih dahulu.");
+    }
+    if (!appealModal.reason.trim()) {
+      return toast.error("Isi penjelasan / kronologi banding.");
+    }
+    setAppealModal((m) => ({ ...m, submitting: true }));
+    try {
+      const res = await post(API_ENDPOINTS.ORDERS.APPEAL(appealModal.order.id), {
+        reason: appealModal.reason.trim(),
+        resi_photo: appealModal.resi_photo,
+        item_photo: appealModal.item_photo,
+        packing_video: appealModal.packing_video,
+      });
+      toast.success(res.message || "Banding berhasil diajukan ke Admin.");
+      setAppealModal({
+        open: false,
+        order: null,
+        reason: "",
+        resi_photo: "",
+        item_photo: "",
+        packing_video: "",
+        uploading: { resi: false, item: false, video: false },
+        submitting: false,
+      });
+      load();
+    } catch (err) {
+      toast.error(err.message || "Gagal mengajukan banding.");
+      setAppealModal((m) => ({ ...m, submitting: false }));
+    }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -402,6 +495,43 @@ export default function SellerOrders() {
                           {o.return_reason ? ` (${o.return_reason})` : ""}
                         </p>
                       )}
+
+                      {Boolean(o.return_requested) && o.status !== "returned" && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
+                          <span className="font-semibold">
+                            Pembeli ajukan retur: {o.return_reason || "-"}
+                          </span>
+                          {o.return_unboxing_video && (
+                            <a
+                              href={assetUrl(o.return_unboxing_video)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700 underline"
+                            >
+                              <Video size={11} /> Lihat Video Unboxing
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {o.appeal_status && o.appeal_status !== "none" && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            o.appeal_status === "approved"
+                              ? "text-emerald-700"
+                              : o.appeal_status === "rejected"
+                                ? "text-red-600"
+                                : "text-amber-700"
+                          }`}
+                        >
+                          {o.appeal_status === "pending" &&
+                            "Banding penjual sudah diajukan — menunggu keputusan ACC / Tolak Admin."}
+                          {o.appeal_status === "approved" &&
+                            `Banding Di-ACC Admin${o.appeal_admin_note ? `: ${o.appeal_admin_note}` : ""}`}
+                          {o.appeal_status === "rejected" &&
+                            `Banding Ditolak Admin${o.appeal_admin_note ? `: ${o.appeal_admin_note}` : ""}`}
+                        </p>
+                      )}
                     </div>
 
                     <div className="text-right">
@@ -487,6 +617,32 @@ export default function SellerOrders() {
                           <Search size={13} /> Lacak Resi
                         </button>
                       )}
+
+                      {(Boolean(o.return_requested) || o.status === "returned") &&
+                        !["pending", "approved"].includes(o.appeal_status) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAppealModal({
+                                open: true,
+                                order: o,
+                                reason: "",
+                                resi_photo: "",
+                                item_photo: "",
+                                packing_video: "",
+                                uploading: {
+                                  resi: false,
+                                  item: false,
+                                  video: false,
+                                },
+                                submitting: false,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+                          >
+                            <ShieldAlert size={13} /> Ajukan Banding
+                          </button>
+                        )}
                     </div>
 
                     <select
@@ -702,15 +858,27 @@ export default function SellerOrders() {
                   </p>
                 )}
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  trackData.delivered
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-indigo-100 text-indigo-800"
-                }`}
-              >
-                {trackData.status}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    trackData.delivered
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-indigo-100 text-indigo-800"
+                  }`}
+                >
+                  {trackData.status}
+                </span>
+                {trackData.tracking_url && (
+                  <a
+                    href={trackData.tracking_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                  >
+                    <ExternalLink size={12} /> Web Resmi Kurir
+                  </a>
+                )}
+              </div>
             </div>
 
             {trackData.delivery_status?.pod_receiver && (
@@ -746,6 +914,151 @@ export default function SellerOrders() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      {/* MODAL AJUKAN BANDING PENJUAL */}
+      <Modal
+        open={appealModal.open}
+        onClose={() => setAppealModal((m) => ({ ...m, open: false }))}
+        title={`Ajukan Banding Retur — ${appealModal.order?.order_number || ""}`}
+        size="md"
+      >
+        <form onSubmit={handleSubmitAppeal} className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            Lengkapi seluruh bukti wajib di bawah agar Admin dapat memutuskan
+            banding Anda (<strong>ACC / Tolak</strong>).
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3">
+              <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-gray-700">
+                <Camera size={13} className="text-primary-600" />
+                1. Foto Resi Saat Barang Diterima *
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={appealModal.uploading.resi}
+                onChange={(e) =>
+                  handleUploadAppealMedia("resi", e.target.files?.[0])
+                }
+                className="block w-full text-xs text-gray-600 file:mr-2 file:rounded-lg file:border-0 file:bg-primary-600 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white"
+              />
+              {appealModal.uploading.resi && (
+                <p className="mt-1.5 flex items-center gap-1 text-[11px] text-primary-600">
+                  <Loader2 className="animate-spin" size={12} /> Mengupload...
+                </p>
+              )}
+              {appealModal.resi_photo && (
+                <img
+                  src={assetUrl(appealModal.resi_photo)}
+                  alt="Foto Resi"
+                  className="mt-2 h-28 w-full rounded-lg border border-gray-200 object-cover"
+                />
+              )}
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3">
+              <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-gray-700">
+                <Camera size={13} className="text-primary-600" />
+                2. Foto Barang yang Dikembalikan *
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={appealModal.uploading.item}
+                onChange={(e) =>
+                  handleUploadAppealMedia("item", e.target.files?.[0])
+                }
+                className="block w-full text-xs text-gray-600 file:mr-2 file:rounded-lg file:border-0 file:bg-primary-600 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white"
+              />
+              {appealModal.uploading.item && (
+                <p className="mt-1.5 flex items-center gap-1 text-[11px] text-primary-600">
+                  <Loader2 className="animate-spin" size={12} /> Mengupload...
+                </p>
+              )}
+              {appealModal.item_photo && (
+                <img
+                  src={assetUrl(appealModal.item_photo)}
+                  alt="Foto Barang Retur"
+                  className="mt-2 h-28 w-full rounded-lg border border-gray-200 object-cover"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3">
+            <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-gray-700">
+              <Video size={13} className="text-primary-600" />
+              3. Video Packing Saat Pengiriman * (MP4 / WebM / MOV, maks 50MB)
+            </label>
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+              disabled={appealModal.uploading.video}
+              onChange={(e) =>
+                handleUploadAppealMedia("video", e.target.files?.[0])
+              }
+              className="block w-full text-xs text-gray-600 file:mr-2 file:rounded-lg file:border-0 file:bg-primary-600 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white"
+            />
+            {appealModal.uploading.video && (
+              <p className="mt-1.5 flex items-center gap-1 text-[11px] text-primary-600">
+                <Loader2 className="animate-spin" size={12} /> Mengupload video packing...
+              </p>
+            )}
+            {appealModal.packing_video && (
+              <video
+                src={assetUrl(appealModal.packing_video)}
+                controls
+                className="mt-2 max-h-44 w-full rounded-lg border border-gray-200 bg-black"
+              />
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Penjelasan / Kronologi Banding *
+            </label>
+            <textarea
+              rows={3}
+              required
+              className="input-field"
+              placeholder="Jelaskan kondisi barang saat dipacking dan ketidaksesuaian barang yang dikembalikan..."
+              value={appealModal.reason}
+              onChange={(e) =>
+                setAppealModal((m) => ({ ...m, reason: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setAppealModal((m) => ({ ...m, open: false }))}
+              className="btn-secondary"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={
+                appealModal.submitting ||
+                appealModal.uploading.resi ||
+                appealModal.uploading.item ||
+                appealModal.uploading.video
+              }
+              className="btn-primary !bg-amber-600 hover:!bg-amber-700"
+            >
+              {appealModal.submitting ? (
+                <>
+                  <Loader2 className="animate-spin" size={14} /> Mengirim...
+                </>
+              ) : (
+                "Kirim Banding ke Admin"
+              )}
+            </button>
+          </div>
+        </form>
       </Modal>
     </DashboardLayout>
   );

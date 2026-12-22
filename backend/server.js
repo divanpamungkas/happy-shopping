@@ -64,6 +64,68 @@ const upload = multer({
   },
 });
 
+const uploadVideo = multer({
+  storage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_, file, cb) => {
+    const ok = /mp4|webm|mov|m4v|mkv/i.test(path.extname(file.originalname));
+    cb(
+      ok
+        ? null
+        : new Error("Hanya file video (MP4, WebM, MOV) maksimal 50MB yang diperbolehkan"),
+      ok,
+    );
+  },
+});
+
+const DEFAULT_COURIER_TRACKING_URLS = {
+  jne: "https://www.jne.co.id/tracking-package?awb={awb}",
+  jnt: "https://jet.co.id/track?awb={awb}",
+  sicepat: "https://www.sicepat.com/checkAwb/{awb}",
+  ide: "https://idexpress.com/lacak-paket/?waybill={awb}",
+  idexpress: "https://idexpress.com/lacak-paket/?waybill={awb}",
+  truck: "https://idexpress.com/lacak-paket/?waybill={awb}",
+  idtruck: "https://idexpress.com/lacak-paket/?waybill={awb}",
+  spx: "https://spx.co.id/track?{awb}",
+  sap: "https://www.sapx.id/tracking?awb={awb}",
+};
+
+const resolveCourierTrackingUrl = async (courier, awb, service = "") => {
+  const cleanAwb = String(awb || "").trim();
+  if (!cleanAwb) return null;
+  const c = String(courier || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const svc = String(service || "").trim().toUpperCase();
+
+  let keyName = c;
+  if (c === "idexpress" || c === "ide") keyName = "ide";
+  if (c === "truck" || c === "idtruck" || /TRUCK|JTR|GOKIL|CARGO|DRG/i.test(svc)) {
+    keyName = c === "jne" ? "jne" : c === "sicepat" ? "sicepat" : "truck";
+  }
+  if (c.includes("spx") || c.includes("shopee")) keyName = "spx";
+  if (c.includes("jnt") || c === "jt") keyName = "jnt";
+  if (c.includes("sicepat")) keyName = "sicepat";
+  if (c.includes("jne")) keyName = "jne";
+  if (c.includes("sap")) keyName = "sap";
+
+  let template = DEFAULT_COURIER_TRACKING_URLS[keyName] || null;
+  try {
+    const settingKey = `tracking_url_${keyName}`;
+    const [rows] = await db.query(
+      "SELECT setting_value FROM settings WHERE setting_key = ? LIMIT 1",
+      [settingKey],
+    );
+    if (rows.length && String(rows[0].setting_value || "").trim()) {
+      template = String(rows[0].setting_value).trim();
+    }
+  } catch {
+    // fallback ke default
+  }
+  if (!template) return null;
+  return template.includes("{awb}")
+    ? template.replace(/\{awb\}/g, encodeURIComponent(cleanAwb))
+    : `${template}${encodeURIComponent(cleanAwb)}`;
+};
+
 const db = mysql.createPool({
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "root",
@@ -382,6 +444,16 @@ const ensureDokuAndShippingSchema = async () => {
     "ALTER TABLE orders ADD COLUMN cancel_requested_at DATETIME DEFAULT NULL AFTER cancel_admin_note",
     "ALTER TABLE orders ADD COLUMN cancel_resolved_at DATETIME DEFAULT NULL AFTER cancel_requested_at",
     "ALTER TABLE orders ADD COLUMN cancelled_at DATETIME DEFAULT NULL AFTER cancel_resolved_at",
+    "ALTER TABLE orders ADD COLUMN return_unboxing_video TEXT DEFAULT NULL AFTER return_reason",
+    "ALTER TABLE orders ADD COLUMN return_status ENUM('none', 'requested', 'approved', 'rejected') NOT NULL DEFAULT 'none' AFTER return_unboxing_video",
+    "ALTER TABLE orders ADD COLUMN appeal_status ENUM('none', 'pending', 'approved', 'rejected') NOT NULL DEFAULT 'none' AFTER return_status",
+    "ALTER TABLE orders ADD COLUMN appeal_reason TEXT DEFAULT NULL AFTER appeal_status",
+    "ALTER TABLE orders ADD COLUMN appeal_resi_photo TEXT DEFAULT NULL AFTER appeal_reason",
+    "ALTER TABLE orders ADD COLUMN appeal_item_photo TEXT DEFAULT NULL AFTER appeal_resi_photo",
+    "ALTER TABLE orders ADD COLUMN appeal_packing_video TEXT DEFAULT NULL AFTER appeal_item_photo",
+    "ALTER TABLE orders ADD COLUMN appeal_submitted_at DATETIME DEFAULT NULL AFTER appeal_packing_video",
+    "ALTER TABLE orders ADD COLUMN appeal_admin_note TEXT DEFAULT NULL AFTER appeal_submitted_at",
+    "ALTER TABLE orders ADD COLUMN appeal_resolved_at DATETIME DEFAULT NULL AFTER appeal_admin_note",
   ];
   for (const sql of orderColumns) {
     try {
@@ -1132,7 +1204,7 @@ const syncActiveKomerceShipments = async () => {
        WHERE komerce_order_no IS NOT NULL
          AND status IN ('processing', 'shipped')
          AND return_fee_charged = 0
-       ORDER BY updated_at DESC
+       ORDER BY id DESC
        LIMIT 25`,
     );
     for (const ord of activeOrders) {
@@ -2002,6 +2074,29 @@ app.post(
     res.json({ success: true, data: urls });
   },
 );
+
+app.post("/api/upload/video", authenticateToken, (req, res) => {
+  uploadVideo.single("file")(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        success: false,
+        message:
+          err.code === "LIMIT_FILE_SIZE"
+            ? "Ukuran video maksimal 50MB."
+            : err.message || "Gagal mengupload video.",
+      });
+    }
+    if (!req.file) {
+      return res
+        .status(400)
+        .json({ success: false, message: "File video tidak ditemukan." });
+    }
+    res.json({
+      success: true,
+      data: { url: `/uploads-happy-shopping/${req.file.filename}` },
+    });
+  });
+});
 
 // ============ BANNERS (PUBLIC + ADMIN) ============
 
@@ -3550,6 +3645,14 @@ const getOrdersHandler = async (req, res, roleFilter) => {
       " AND o.cancel_requested = 1 AND o.cancel_request_status = 'pending' AND o.status NOT IN ('cancelled', 'completed', 'returned')";
     cq +=
       " AND o.cancel_requested = 1 AND o.cancel_request_status = 'pending' AND o.status NOT IN ('cancelled', 'completed', 'returned')";
+  } else if (status === "appeal_pending") {
+    q += " AND o.appeal_status = 'pending'";
+    cq += " AND o.appeal_status = 'pending'";
+  } else if (status === "return_requested") {
+    q +=
+      " AND o.return_requested = 1 AND o.status NOT IN ('cancelled', 'returned')";
+    cq +=
+      " AND o.return_requested = 1 AND o.status NOT IN ('cancelled', 'returned')";
   } else if (status) {
     q += " AND o.status = ?";
     cq += " AND o.status = ?";
@@ -4598,10 +4701,43 @@ app.get("/api/orders/:id/tracking", authenticateToken, async (req, res) => {
             ],
           };
         } else {
-          throw waybillErr;
+          const fallbackTrackUrl = await resolveCourierTrackingUrl(
+            order.shipping_courier,
+            order.tracking_number,
+            order.shipping_service,
+          );
+          if (fallbackTrackUrl) {
+            const cName = String(order.shipping_courier || "").toUpperCase();
+            tracking = {
+              delivered: false,
+              status: "DIKIRIM",
+              summary: {
+                courier_name: cName,
+                waybill_number: order.tracking_number,
+                status: "DIKIRIM",
+              },
+              delivery_status: { status: "DIKIRIM" },
+              manifest: [
+                {
+                  date: order.shipped_at ? String(order.shipped_at).slice(0, 10) : "",
+                  time: "",
+                  description: `Gunakan tombol "Buka Web Resmi Kurir" untuk melihat pelacakan langsung di website ${cName} (Resi: ${order.tracking_number}).`,
+                  location: cName,
+                },
+              ],
+            };
+          } else {
+            throw waybillErr;
+          }
         }
       }
     }
+
+    const trackingUrl = await resolveCourierTrackingUrl(
+      komerceDetail?.shipping || order.shipping_courier,
+      order.tracking_number,
+      order.shipping_service,
+    );
 
     const detectedStatus =
       tracking.status ||
@@ -4638,6 +4774,7 @@ app.get("/api/orders/:id/tracking", authenticateToken, async (req, res) => {
         shipped_at: order.shipped_at,
         delivered: tracking.delivered,
         status: tracking.status,
+        tracking_url: trackingUrl,
         summary: tracking.summary,
         delivery_status: tracking.delivery_status,
         manifest: tracking.manifest,
@@ -4991,34 +5128,259 @@ app.post(
         });
       }
       const reason = String(req.body?.reason || "").trim().slice(0, 500);
+      const unboxingVideo = String(req.body?.unboxing_video || "").trim().slice(0, 500);
+      const isCodOrder =
+        order.payment_type === "cod" || Boolean(order.shipping_cod);
+
       if (!reason) {
         return res.status(400).json({
           success: false,
           message: "Pilih atau isi alasan retur terlebih dahulu.",
         });
       }
+      if (isCodOrder && !unboxingVideo) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Untuk retur pesanan COD, pembeli wajib mengupload video unboxing saat membuka paket.",
+        });
+      }
 
       await db.query(
-        "UPDATE orders SET return_requested = 1, return_reason = ? WHERE id = ?",
-        [reason, order.id],
+        `UPDATE orders
+         SET return_requested = 1,
+             return_status = 'requested',
+             return_reason = ?,
+             return_unboxing_video = COALESCE(NULLIF(?, ''), return_unboxing_video)
+         WHERE id = ?`,
+        [reason, unboxingVideo, order.id],
       );
 
       logger.info("ORDER", "Buyer requested return", {
         order_id: order.id,
         order_number: order.order_number,
         buyer_id: req.user.id,
+        is_cod: isCodOrder,
+        has_unboxing_video: Boolean(unboxingVideo),
         reason,
       });
 
       res.json({
         success: true,
-        message: "Pengajuan retur berhasil dikirim. Admin akan memverifikasi & memproses retur.",
+        message:
+          "Pengajuan retur berhasil dikirim. Penjual dapat meninjau/mengajukan banding & Admin akan memutuskan.",
       });
     } catch (e) {
       res.status(500).json({
         success: false,
         message: e.message || "Gagal mengajukan retur.",
       });
+    }
+  },
+);
+
+// Penjual mengajukan banding retur (wajib: foto resi, foto barang dikembalikan, video packing)
+app.post(
+  "/api/orders/:id/appeal",
+  authenticateToken,
+  authorizeRoles(...MEMBER_ROLES),
+  async (req, res) => {
+    try {
+      const [orders] = await db.query("SELECT * FROM orders WHERE id = ?", [
+        req.params.id,
+      ]);
+      if (!orders.length) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Order tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (order.seller_id !== req.user.id) {
+        return res
+          .status(403)
+          .json({ success: false, message: "Akses ditolak." });
+      }
+      if (!order.return_requested && order.status !== "returned") {
+        return res.status(400).json({
+          success: false,
+          message: "Banding hanya dapat diajukan untuk pesanan yang diretur.",
+        });
+      }
+      if (order.appeal_status === "pending") {
+        return res.status(400).json({
+          success: false,
+          message: "Banding sudah diajukan dan sedang menunggu keputusan Admin.",
+        });
+      }
+      if (order.appeal_status === "approved") {
+        return res.status(400).json({
+          success: false,
+          message: "Banding untuk pesanan ini sudah disetujui (ACC) oleh Admin.",
+        });
+      }
+
+      const reason = String(req.body?.reason || "").trim().slice(0, 1000);
+      const resiPhoto = String(req.body?.resi_photo || "").trim().slice(0, 500);
+      const itemPhoto = String(req.body?.item_photo || "").trim().slice(0, 500);
+      const packingVideo = String(req.body?.packing_video || "").trim().slice(0, 500);
+
+      if (!resiPhoto) {
+        return res.status(400).json({
+          success: false,
+          message: "Foto resi saat barang diterima wajib diupload.",
+        });
+      }
+      if (!itemPhoto) {
+        return res.status(400).json({
+          success: false,
+          message: "Foto barang yang dikembalikan wajib diupload.",
+        });
+      }
+      if (!packingVideo) {
+        return res.status(400).json({
+          success: false,
+          message: "Video packing saat pengiriman wajib diupload.",
+        });
+      }
+      if (!reason) {
+        return res.status(400).json({
+          success: false,
+          message: "Penjelasan / kronologi banding wajib diisi.",
+        });
+      }
+
+      await db.query(
+        `UPDATE orders
+         SET appeal_status = 'pending',
+             appeal_reason = ?,
+             appeal_resi_photo = ?,
+             appeal_item_photo = ?,
+             appeal_packing_video = ?,
+             appeal_submitted_at = NOW(),
+             appeal_admin_note = NULL
+         WHERE id = ?`,
+        [reason, resiPhoto, itemPhoto, packingVideo, order.id],
+      );
+
+      logger.info("ORDER", "Seller submitted return appeal", {
+        order_id: order.id,
+        order_number: order.order_number,
+        seller_id: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message: "Banding berhasil diajukan! Menunggu keputusan ACC / Tolak dari Admin.",
+      });
+    } catch (e) {
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal mengajukan banding.",
+      });
+    }
+  },
+);
+
+// Admin memutuskan ACC / Tolak Banding Penjual
+app.post(
+  "/api/admin/orders/:id/resolve-appeal",
+  authenticateToken,
+  authorizeRoles("admin"),
+  async (req, res) => {
+    const conn = await db.getConnection();
+    try {
+      const decision = String(req.body?.decision || "").trim().toLowerCase();
+      const adminNote = String(req.body?.admin_note || "").trim().slice(0, 500);
+
+      if (!["approved", "rejected"].includes(decision)) {
+        return res.status(400).json({
+          success: false,
+          message: "Keputusan tidak valid. Pilih 'approved' (ACC) atau 'rejected' (Tolak).",
+        });
+      }
+
+      await conn.beginTransaction();
+      const [orders] = await conn.query(
+        "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+        [req.params.id],
+      );
+      if (!orders.length) {
+        await conn.rollback();
+        return res
+          .status(404)
+          .json({ success: false, message: "Order tidak ditemukan." });
+      }
+      const order = orders[0];
+
+      let refundedSellerCost = 0;
+      if (decision === "approved") {
+        // ACC Banding: menangkan penjual -> batalkan pengajuan retur & kembalikan biaya retur jika sudah sempat terpotong
+        if (
+          order.return_fee_charged &&
+          parseFloat(order.return_shipping_cost || 0) > 0
+        ) {
+          refundedSellerCost = parseFloat(order.return_shipping_cost);
+          await recordBalance(
+            conn,
+            order.seller_id,
+            "refund",
+            refundedSellerCost,
+            order.order_number,
+            `Pengembalian biaya retur (Banding ACC) ${order.order_number}`,
+          );
+          await conn.query(
+            "UPDATE orders SET return_fee_charged = 0 WHERE id = ?",
+            [order.id],
+          );
+        }
+
+        await conn.query(
+          `UPDATE orders
+           SET appeal_status = 'approved',
+               return_status = 'rejected',
+               return_requested = 0,
+               appeal_admin_note = ?,
+               appeal_resolved_at = NOW()
+           WHERE id = ?`,
+          [adminNote || "Banding penjual disetujui (ACC) oleh admin.", order.id],
+        );
+      } else {
+        // Tolak Banding: retur tetap diproses sesuai bukti pembeli
+        await conn.query(
+          `UPDATE orders
+           SET appeal_status = 'rejected',
+               appeal_admin_note = ?,
+               appeal_resolved_at = NOW()
+           WHERE id = ?`,
+          [adminNote || "Banding penjual ditolak oleh admin.", order.id],
+        );
+      }
+
+      await conn.commit();
+      logger.info("ORDER", `Admin resolved seller appeal: ${decision}`, {
+        order_id: order.id,
+        order_number: order.order_number,
+        admin_id: req.user.id,
+        refundedSellerCost,
+      });
+
+      res.json({
+        success: true,
+        message:
+          decision === "approved"
+            ? refundedSellerCost > 0
+              ? `Banding penjual di-ACC! Biaya retur Rp ${Math.round(refundedSellerCost).toLocaleString("id-ID")} dikembalikan ke saldo penjual.`
+              : "Banding penjual di-ACC! Pengajuan retur pembeli ditolak."
+            : "Banding penjual ditolak. Anda dapat melanjutkan proses retur.",
+      });
+    } catch (e) {
+      await conn.rollback();
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal memproses keputusan banding.",
+      });
+    } finally {
+      conn.release();
     }
   },
 );

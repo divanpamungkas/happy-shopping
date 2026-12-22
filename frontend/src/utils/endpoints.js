@@ -19,6 +19,7 @@ export const API_ENDPOINTS = {
   UPLOAD: {
     SINGLE: "/upload",
     MULTIPLE: "/upload/multiple",
+    VIDEO: "/upload/video",
   },
   BANNERS: {
     LIST: "/banners",
@@ -60,6 +61,7 @@ export const API_ENDPOINTS = {
     CANCEL: (id) => `/orders/${id}/cancel`,
     REQUEST_RETURN: (id) => `/orders/${id}/request-return`,
     RETURN: (id) => `/orders/${id}/return`,
+    APPEAL: (id) => `/orders/${id}/appeal`,
     CREATE: "/orders",
   },
   SHIPPING: {
@@ -97,6 +99,7 @@ export const API_ENDPOINTS = {
     ORDERS: "/admin/orders",
     APPROVE_CANCEL: (id) => `/admin/orders/${id}/approve-cancel`,
     REJECT_CANCEL: (id) => `/admin/orders/${id}/reject-cancel`,
+    RESOLVE_APPEAL: (id) => `/admin/orders/${id}/resolve-appeal`,
     CATEGORIES: "/admin/categories",
     CATEGORY: (id) => `/admin/categories/${id}`,
     BANNERS: "/banners",

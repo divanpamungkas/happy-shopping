@@ -63,11 +63,22 @@ export default function BrandLogo({
   }[size] || { box: 'h-7 px-2', img: 'h-4 max-w-[56px]' };
 
   if (!meta) {
+    const upper = String(brand || '').toUpperCase();
+    const badgeLabel =
+      upper === 'IDE' || upper === 'IDEXPRESS'
+        ? 'ID Express'
+        : upper === 'TRUCK' || upper === 'IDTRUCK'
+          ? 'Truck / Kargo'
+          : upper === 'SPX'
+            ? 'SPX Express'
+            : upper === 'SAP'
+              ? 'SAP Express'
+              : brand;
     return (
       <span
-        className={`inline-flex items-center justify-center rounded border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-bold text-gray-700 ${className}`}
+        className={`inline-flex items-center justify-center rounded border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 ${className}`}
       >
-        {brand}
+        {badgeLabel}
       </span>
     );
   }

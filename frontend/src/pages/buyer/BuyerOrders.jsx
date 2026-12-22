@@ -18,10 +18,11 @@ import {
   CheckCircle2,
   RotateCcw,
   XCircle,
+  Video,
 } from "lucide-react";
-import { get, post, patch } from "../../utils/request";
+import { get, post, patch, uploadVideo } from "../../utils/request";
 import { API_ENDPOINTS } from "../../utils/endpoints";
-import { formatCurrency, formatDate } from "../../utils/api";
+import { assetUrl, formatCurrency, formatDate } from "../../utils/api";
 import useDebounce from "../../hooks/useDebounce";
 import Pagination from "../../components/ui/Pagination";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
@@ -200,8 +201,30 @@ export default function BuyerOrders() {
     order: null,
     reason: RETURN_REASONS[0],
     detail: "",
+    unboxing_video: "",
+    uploadingVideo: false,
     submitting: false,
   });
+
+  const handleUploadUnboxingVideo = async (file) => {
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      return toast.error("Ukuran video maksimal 50MB.");
+    }
+    setReturnModal((m) => ({ ...m, uploadingVideo: true }));
+    try {
+      const url = await uploadVideo(file);
+      setReturnModal((m) => ({
+        ...m,
+        unboxing_video: url,
+        uploadingVideo: false,
+      }));
+      toast.success("Video unboxing berhasil diupload.");
+    } catch (err) {
+      toast.error(err.message || "Gagal mengupload video unboxing.");
+      setReturnModal((m) => ({ ...m, uploadingVideo: false }));
+    }
+  };
 
   const [cancelModal, setCancelModal] = useState({
     open: false,
@@ -244,6 +267,14 @@ export default function BuyerOrders() {
   const handleSubmitReturnRequest = async (e) => {
     e.preventDefault();
     if (!returnModal.order) return;
+    const isCod =
+      returnModal.order.payment_type === "cod" ||
+      Boolean(returnModal.order.shipping_cod);
+    if (isCod && !returnModal.unboxing_video) {
+      return toast.error(
+        "Untuk retur pesanan COD, wajib mengupload video unboxing saat membuka paket.",
+      );
+    }
     setReturnModal((m) => ({ ...m, submitting: true }));
     try {
       const fullReason = returnModal.detail.trim()
@@ -251,7 +282,10 @@ export default function BuyerOrders() {
         : returnModal.reason;
       const res = await post(
         API_ENDPOINTS.ORDERS.REQUEST_RETURN(returnModal.order.id),
-        { reason: fullReason },
+        {
+          reason: fullReason,
+          unboxing_video: returnModal.unboxing_video || undefined,
+        },
       );
       toast.success(res.message || "Pengajuan retur berhasil dikirim.");
       setReturnModal({
@@ -259,6 +293,8 @@ export default function BuyerOrders() {
         order: null,
         reason: RETURN_REASONS[0],
         detail: "",
+        unboxing_video: "",
+        uploadingVideo: false,
         submitting: false,
       });
       loadOrders();
@@ -502,6 +538,8 @@ export default function BuyerOrders() {
                                   order: o,
                                   reason: RETURN_REASONS[0],
                                   detail: "",
+                                  unboxing_video: "",
+                                  uploadingVideo: false,
                                   submitting: false,
                                 })
                               }
@@ -601,6 +639,58 @@ export default function BuyerOrders() {
               ))}
             </select>
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-gray-700">
+              Video Unboxing Saat Buka Paket{" "}
+              {(returnModal.order?.payment_type === "cod" ||
+                Boolean(returnModal.order?.shipping_cod)) ? (
+                <span className="text-rose-600">* (Wajib untuk Retur COD)</span>
+              ) : (
+                <span className="font-normal text-gray-400">(Opsional)</span>
+              )}
+            </label>
+            <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50/70 p-3">
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                onChange={(e) => handleUploadUnboxingVideo(e.target.files?.[0])}
+                disabled={returnModal.uploadingVideo}
+                className="block w-full text-xs text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-primary-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-primary-700"
+              />
+              <p className="mt-1.5 text-[11px] text-gray-500">
+                Format MP4 / WebM / MOV, maksimal 50MB. Rekam jelas resi &amp; proses pembukaan paket tanpa jeda.
+              </p>
+              {returnModal.uploadingVideo && (
+                <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-primary-600">
+                  <Loader2 className="animate-spin" size={14} /> Mengupload video unboxing...
+                </div>
+              )}
+              {returnModal.unboxing_video && !returnModal.uploadingVideo && (
+                <div className="mt-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-700">
+                    <span className="inline-flex items-center gap-1">
+                      <Video size={13} /> Video unboxing terupload
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReturnModal((m) => ({ ...m, unboxing_video: "" }))
+                      }
+                      className="text-[11px] text-red-600 hover:underline"
+                    >
+                      Ganti Video
+                    </button>
+                  </div>
+                  <video
+                    src={assetUrl(returnModal.unboxing_video)}
+                    controls
+                    className="max-h-44 w-full rounded-lg border border-gray-200 bg-black"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           <div>
             <label className="mb-1 block text-xs font-semibold text-gray-700">
               Keterangan Tambahan (Opsional)
@@ -933,15 +1023,27 @@ export default function BuyerOrders() {
                   </p>
                 )}
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  trackData.delivered
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-indigo-100 text-indigo-800"
-                }`}
-              >
-                {trackData.status}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    trackData.delivered
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-indigo-100 text-indigo-800"
+                  }`}
+                >
+                  {trackData.status}
+                </span>
+                {trackData.tracking_url && (
+                  <a
+                    href={trackData.tracking_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                  >
+                    <ExternalLink size={12} /> Web Resmi Kurir
+                  </a>
+                )}
+              </div>
             </div>
 
             {trackData.delivery_status?.pod_receiver && (

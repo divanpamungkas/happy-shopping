@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Search, Truck, RotateCcw, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
+import { Search, Truck, RotateCcw, Loader2, XCircle, CheckCircle2, ShieldAlert, Video } from 'lucide-react';
 import { get, patch, post } from '../../utils/request';
 import { API_ENDPOINTS } from '../../utils/endpoints';
-import { formatCurrency, formatDate } from '../../utils/api';
+import { assetUrl, formatCurrency, formatDate } from '../../utils/api';
 import useDebounce from '../../hooks/useDebounce';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import Pagination from '../../components/ui/Pagination';
@@ -13,6 +13,8 @@ import Modal from '../../components/ui/Modal';
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
   { value: 'cancel_requested', label: 'Pengajuan Batal' },
+  { value: 'return_requested', label: 'Pengajuan Retur' },
+  { value: 'appeal_pending', label: 'Banding Penjual' },
   { value: 'pending', label: 'Menunggu' },
   { value: 'processing', label: 'Diproses' },
   { value: 'shipped', label: 'Dikirim' },
@@ -65,6 +67,38 @@ export default function AdminOrders() {
     refund_to_balance: true,
     submitting: false,
   });
+
+  const [appealReviewModal, setAppealReviewModal] = useState({
+    open: false,
+    order: null,
+    admin_note: '',
+    submitting: false,
+  });
+
+  const handleResolveAppeal = async (decision) => {
+    if (!appealReviewModal.order) return;
+    setAppealReviewModal((m) => ({ ...m, submitting: true }));
+    try {
+      const res = await post(
+        API_ENDPOINTS.ADMIN.RESOLVE_APPEAL(appealReviewModal.order.id),
+        {
+          decision,
+          admin_note: appealReviewModal.admin_note,
+        },
+      );
+      toast.success(res.message || 'Keputusan banding berhasil disimpan.');
+      setAppealReviewModal({
+        open: false,
+        order: null,
+        admin_note: '',
+        submitting: false,
+      });
+      loadOrders();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memproses keputusan banding.');
+      setAppealReviewModal((m) => ({ ...m, submitting: false }));
+    }
+  };
 
   const openCancelReviewModal = (order) => {
     setCancelReviewModal({
@@ -272,8 +306,37 @@ export default function AdminOrders() {
                           {formatDate(o.order_date)}
                         </p>
                         {Boolean(o.return_requested) && o.status !== 'returned' && (
-                          <span className="mt-1 inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                            Pengajuan Retur: {o.return_reason || 'Cek'}
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            <span className="inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                              Pengajuan Retur: {o.return_reason || 'Cek'}
+                            </span>
+                            {o.return_unboxing_video && (
+                              <a
+                                href={assetUrl(o.return_unboxing_video)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 rounded border border-rose-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50"
+                              >
+                                <Video size={10} /> Video Unboxing
+                              </a>
+                            )}
+                          </div>
+                        )}
+                        {o.appeal_status && o.appeal_status !== 'none' && (
+                          <span
+                            className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                              o.appeal_status === 'pending'
+                                ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                                : o.appeal_status === 'approved'
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-gray-300 bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            {o.appeal_status === 'pending'
+                              ? 'Banding Penjual (Menunggu Keputusan)'
+                              : o.appeal_status === 'approved'
+                                ? 'Banding Di-ACC'
+                                : 'Banding Ditolak'}
                           </span>
                         )}
                         {Boolean(o.cancel_requested) &&
@@ -380,6 +443,31 @@ export default function AdminOrders() {
                               </button>
                             )}
 
+                          {o.appeal_status && o.appeal_status !== 'none' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAppealReviewModal({
+                                  open: true,
+                                  order: o,
+                                  admin_note: o.appeal_admin_note || '',
+                                  submitting: false,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                                o.appeal_status === 'pending'
+                                  ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                                  : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                              }`}
+                              title="Tinjau bukti banding penjual (ACC / Tolak)"
+                            >
+                              <ShieldAlert size={12} />{' '}
+                              {o.appeal_status === 'pending'
+                                ? 'Tinjau Banding'
+                                : 'Bukti Banding'}
+                            </button>
+                          )}
+
                           {canReturn && (
                             <button
                               type="button"
@@ -410,6 +498,177 @@ export default function AdminOrders() {
           )}
         </>
       )}
+
+      {/* Modal Tinjau Banding Penjual (ACC / Tolak) */}
+      <Modal
+        open={appealReviewModal.open}
+        onClose={() => setAppealReviewModal((m) => ({ ...m, open: false }))}
+        title={`Tinjau Banding Penjual — ${appealReviewModal.order?.order_number || ''}`}
+        size="lg"
+      >
+        {appealReviewModal.order && (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {/* Bukti Pembeli */}
+              <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/50 p-3.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-rose-700">
+                  Bukti Retur Pembeli ({appealReviewModal.order.buyer_name})
+                </p>
+                <p className="text-xs text-gray-800">
+                  <strong>Alasan:</strong>{' '}
+                  {appealReviewModal.order.return_reason || '-'}
+                </p>
+                {appealReviewModal.order.return_unboxing_video ? (
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-gray-600">
+                      Video Unboxing Pembeli:
+                    </p>
+                    <video
+                      src={assetUrl(appealReviewModal.order.return_unboxing_video)}
+                      controls
+                      className="max-h-48 w-full rounded-lg border border-rose-200 bg-black"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs italic text-gray-500">
+                    Tidak ada video unboxing yang diupload pembeli.
+                  </p>
+                )}
+              </div>
+
+              {/* Bukti Penjual */}
+              <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                  Bukti Banding Penjual ({appealReviewModal.order.seller_name})
+                </p>
+                <p className="text-xs text-gray-800">
+                  <strong>Kronologi:</strong>{' '}
+                  {appealReviewModal.order.appeal_reason || '-'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-gray-600">
+                      Foto Resi Diterima:
+                    </p>
+                    {appealReviewModal.order.appeal_resi_photo ? (
+                      <a
+                        href={assetUrl(appealReviewModal.order.appeal_resi_photo)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <img
+                          src={assetUrl(appealReviewModal.order.appeal_resi_photo)}
+                          alt="Foto Resi"
+                          className="h-24 w-full rounded-lg border border-gray-200 object-cover hover:opacity-90"
+                        />
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-gray-400">-</span>
+                    )}
+                  </div>
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-gray-600">
+                      Foto Barang Retur:
+                    </p>
+                    {appealReviewModal.order.appeal_item_photo ? (
+                      <a
+                        href={assetUrl(appealReviewModal.order.appeal_item_photo)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <img
+                          src={assetUrl(appealReviewModal.order.appeal_item_photo)}
+                          alt="Foto Barang Retur"
+                          className="h-24 w-full rounded-lg border border-gray-200 object-cover hover:opacity-90"
+                        />
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-gray-400">-</span>
+                    )}
+                  </div>
+                </div>
+                {appealReviewModal.order.appeal_packing_video && (
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold text-gray-600">
+                      Video Packing Penjual:
+                    </p>
+                    <video
+                      src={assetUrl(appealReviewModal.order.appeal_packing_video)}
+                      controls
+                      className="max-h-48 w-full rounded-lg border border-indigo-200 bg-black"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-gray-700">
+                Catatan Keputusan Admin
+              </label>
+              <input
+                className="input-field"
+                placeholder="Contoh: Bukti packing & resi penjual valid, banding di-ACC"
+                disabled={appealReviewModal.order.appeal_status !== 'pending'}
+                value={appealReviewModal.admin_note}
+                onChange={(e) =>
+                  setAppealReviewModal((m) => ({
+                    ...m,
+                    admin_note: e.target.value,
+                  }))
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3">
+              <span className="text-xs text-gray-500">
+                Status saat ini:{' '}
+                <strong className="uppercase text-gray-800">
+                  {appealReviewModal.order.appeal_status}
+                </strong>
+              </span>
+              {appealReviewModal.order.appeal_status === 'pending' ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={appealReviewModal.submitting}
+                    onClick={() => handleResolveAppeal('rejected')}
+                    className="btn-secondary !border-red-300 !text-red-700 hover:!bg-red-50 text-xs"
+                  >
+                    <XCircle size={14} /> Tolak Banding
+                  </button>
+                  <button
+                    type="button"
+                    disabled={appealReviewModal.submitting}
+                    onClick={() => handleResolveAppeal('approved')}
+                    className="btn-primary !bg-emerald-600 hover:!bg-emerald-700 text-xs"
+                  >
+                    {appealReviewModal.submitting ? (
+                      <>
+                        <Loader2 className="animate-spin" size={14} /> Memproses...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={14} /> ACC Banding (Menangkan Penjual)
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAppealReviewModal((m) => ({ ...m, open: false }))
+                  }
+                  className="btn-secondary text-xs"
+                >
+                  Tutup
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Modal Tinjau Pengajuan Batal */}
       <Modal

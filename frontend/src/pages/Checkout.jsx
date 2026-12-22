@@ -38,7 +38,28 @@ const COURIER_META = {
     label: "SiCepat",
     badge: "bg-rose-50 text-rose-700 border-rose-200",
   },
+  ide: {
+    label: "ID Express",
+    badge: "bg-orange-50 text-orange-700 border-orange-200",
+  },
+  sap: {
+    label: "SAP",
+    badge: "bg-sky-50 text-sky-700 border-sky-200",
+  },
+  truck: {
+    label: "Truck / Kargo",
+    badge: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  spx: {
+    label: "SPX Express",
+    badge: "bg-orange-50 text-orange-700 border-orange-200",
+  },
 };
+
+const isTruckService = (svc) =>
+  /TRUCK|JTR|GOKIL|CARGO|DRG|KARGO/i.test(
+    `${svc?.service || ""} ${svc?.description || ""}`,
+  );
 
 const QRIS_WALLETS = ["gopay", "ovo", "dana", "shopeepay", "linkaja"];
 const VA_BANKS = ["bca", "mandiri", "bni", "bri", "bsi", "permata", "cimb"];
@@ -343,7 +364,7 @@ export default function Checkout() {
           destination_type: destinationType,
           weight: group.weight,
           seller_id: sellerId,
-          courier: "jne:jnt:sicepat",
+          courier: "jne:jnt:sicepat:ide:sap",
         });
 
         if (res.shipping_available === false) {
@@ -745,7 +766,7 @@ export default function Checkout() {
                   </div>
                 </div>
                 <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-[11px] font-semibold text-primary-700">
-                  JNE • J&amp;T • SiCepat
+                  JNE • J&amp;T • SiCepat • ID Express • Truck
                 </span>
               </div>
 
@@ -885,7 +906,7 @@ export default function Checkout() {
                 {loadingShip && (
                   <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-gray-200 py-6 text-sm text-gray-500">
                     <Loader2 className="animate-spin text-primary-600" size={18} />
-                    <span>Menghitung tarif JNE, J&amp;T, dan SiCepat...</span>
+                    <span>Menghitung tarif JNE, J&amp;T, SiCepat, ID Express &amp; Truck...</span>
                   </div>
                 )}
 
@@ -904,6 +925,8 @@ export default function Checkout() {
                         { key: "jne", label: "JNE" },
                         { key: "jnt", label: "J&T" },
                         { key: "sicepat", label: "SiCepat" },
+                        { key: "ide", label: "ID Express" },
+                        { key: "truck", label: "Truck / Kargo" },
                       ].map((tab) => (
                         <button
                           key={tab.key}
@@ -915,7 +938,7 @@ export default function Checkout() {
                               : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
                           }`}
                         >
-                          {tab.key !== "all" && (
+                          {["jne", "jnt", "sicepat"].includes(tab.key) && (
                             <BrandLogo brand={tab.key} size="xs" boxed={false} />
                           )}
                           <span>{tab.label}</span>
@@ -928,7 +951,9 @@ export default function Checkout() {
                       const filteredServices =
                         courierFilter === "all"
                           ? allServices
-                          : allServices.filter((s) => s.code === courierFilter);
+                          : courierFilter === "truck"
+                            ? allServices.filter((s) => isTruckService(s))
+                            : allServices.filter((s) => s.code === courierFilter);
                       const chosen = shippingOptions[sid];
 
                       return (

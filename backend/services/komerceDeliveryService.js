@@ -284,7 +284,12 @@ const calculateTariff = async ({
   ];
 };
 
-const pickMatchingTariff = (tariffs, desiredCourier, desiredService) => {
+const pickMatchingTariff = (
+  tariffs,
+  desiredCourier,
+  desiredService,
+  { allowCourierFallback = false } = {},
+) => {
   if (!Array.isArray(tariffs) || !tariffs.length) return null;
   const targetCourier = normalizeCourierCode(desiredCourier);
   const targetService = String(desiredService || "")
@@ -309,7 +314,7 @@ const pickMatchingTariff = (tariffs, desiredCourier, desiredService) => {
     return sameCourier[0];
   }
 
-  return tariffs[0];
+  return allowCourierFallback ? tariffs[0] : null;
 };
 
 const storeOrder = async (payload) => {
@@ -578,10 +583,12 @@ const createAutomaticShipment = async ({ order, seller, items, uploadDir }) => {
       itemValue,
       isCod,
     });
-    const chosenTariff = pickMatchingTariff(tariffs, courier, service);
+    const chosenTariff = pickMatchingTariff(tariffs, courier, service, {
+      allowCourierFallback: cfg.sandboxFallback,
+    });
     if (!chosenTariff) {
       throw new Error(
-        `Tarif Komerce tidak tersedia untuk rute ${originId} -> ${destId}.`,
+        `Layanan ekspedisi ${normalizeCourierCode(courier)} tidak tersedia di Komerce untuk rute ${originId} -> ${destId}.`,
       );
     }
 

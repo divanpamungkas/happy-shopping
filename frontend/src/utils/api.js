@@ -3,6 +3,7 @@ import { API_CONFIG } from './endpoints';
 
 export const api = axios.create({
   baseURL: API_CONFIG.BASE_URL,
+  timeout: 25000,
   headers: { 'Content-Type': 'application/json' }
 });
 
@@ -14,7 +15,23 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (res) => res,
-  (err) => Promise.reject(err.response?.data || { message: 'Terjadi kesalahan.' })
+  (err) => {
+    const status = err.response?.status;
+    if (status === 401 && localStorage.getItem('hs_token')) {
+      localStorage.removeItem('hs_token');
+      localStorage.removeItem('hs_user');
+      if (
+        typeof window !== 'undefined' &&
+        !['/login', '/register'].includes(window.location.pathname)
+      ) {
+        window.location.href = '/login';
+      }
+    }
+    if (err.code === 'ECONNABORTED') {
+      return Promise.reject({ message: 'Koneksi ke server timeout. Silakan coba lagi.' });
+    }
+    return Promise.reject(err.response?.data || { message: 'Terjadi kesalahan.' });
+  }
 );
 
 export const assetUrl = (path) => {

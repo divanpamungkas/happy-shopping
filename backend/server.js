@@ -4753,41 +4753,70 @@ app.get("/api/orders/:id/tracking", authenticateToken, async (req, res) => {
     let tracking = null;
     let komerceDetail = null;
 
-    // 1. Jika pesanan dibooking lewat Komerce Delivery, cek history AWB Komerce dulu
-    if (order.komerce_order_no && komerceDeliveryService.isConfigured()) {
-      try {
-        komerceDetail = await komerceDeliveryService.getOrderDetail(
-          order.komerce_order_no,
-        );
-      } catch (err) {
-        logger.warn("KOMERCE_DELIVERY", "Failed reading order detail during tracking", {
-          order_id: order.id,
-          komerce_order_no: order.komerce_order_no,
-          error: err.message,
-        });
+    // 1. Cek Komerce Delivery (order detail jika ada komerce_order_no + history AWB untuk JNE/SiCepat/IDExpress/SAP)
+    if (komerceDeliveryService.isConfigured()) {
+      if (order.komerce_order_no) {
+        try {
+          komerceDetail = await komerceDeliveryService.getOrderDetail(
+            order.komerce_order_no,
+          );
+        } catch (err) {
+          logger.warn("KOMERCE_DELIVERY", "Failed reading order detail during tracking", {
+            order_id: order.id,
+            komerce_order_no: order.komerce_order_no,
+            error: err.message,
+          });
+        }
       }
 
-      try {
-        const courierForHistory =
-          komerceDetail?.shipping || order.shipping_courier;
-        const komHistory = await komerceDeliveryService.trackHistoryAwb({
-          shipping: courierForHistory,
-          airwayBill: order.tracking_number,
-        });
-        if (komHistory && (komHistory.manifest?.length || komHistory.delivered)) {
-          tracking = komHistory;
+      const rawCourierForKomerce = String(
+        komerceDetail?.shipping || order.shipping_courier || "",
+      ).toLowerCase();
+      const komerceTrackable = /jne|sicepat|ide|idexpress|truck|sap|ninja|jnt/i.test(
+        rawCourierForKomerce,
+      );
+      if (komerceTrackable) {
+        try {
+          const komHistory = await komerceDeliveryService.trackHistoryAwb({
+            shipping: komerceDetail?.shipping || order.shipping_courier,
+            airwayBill: order.tracking_number,
+          });
+          if (komHistory && (komHistory.manifest?.length || komHistory.delivered)) {
+            tracking = komHistory;
+          }
+        } catch {
+          // Lanjut ke RajaOngkir / fallback status Komerce
         }
-      } catch {
-        // Lanjut ke RajaOngkir / fallback status Komerce
       }
     }
 
-    // 2. Coba lacak via RajaOngkir Waybill API (untuk resi aktif / manual)
+    // 2. Coba lacak via RajaOngkir Waybill API (untuk kurir yg didukung: jne, jnt, spx, sap, ninja, dll)
+    const RAJAONGKIR_WAYBILL_COURIERS = new Set([
+      "jne",
+      "jnt",
+      "ninja",
+      "tiki",
+      "pos",
+      "anteraja",
+      "sap",
+      "lion",
+      "wahana",
+      "first",
+      "spx",
+    ]);
     if (!tracking) {
+      const waybillCourier = String(
+        komerceDetail?.shipping || order.shipping_courier || "",
+      )
+        .trim()
+        .toLowerCase();
       try {
+        if (!RAJAONGKIR_WAYBILL_COURIERS.has(waybillCourier)) {
+          throw new Error(`Kurir ${waybillCourier.toUpperCase()} menggunakan tracking Komerce/Web Resmi.`);
+        }
         tracking = await rajaOngkirService.trackWaybill({
           awb: order.tracking_number,
-          courier: komerceDetail?.shipping || order.shipping_courier,
+          courier: waybillCourier,
           lastPhoneNumber: order.recipient_phone || "",
         });
       } catch (waybillErr) {

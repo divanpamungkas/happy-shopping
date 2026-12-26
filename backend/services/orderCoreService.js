@@ -144,17 +144,22 @@ const isExpeditionCod = (order) => {
 const releaseSellerPayout = async (conn, order) => {
   if (order.seller_payout_status === "released") return;
   if (["cancelled", "returned"].includes(order.status)) return;
+  // Escrow guard: tahan pencairan ke penjual selama ada pengajuan retur atau sengketa banding aktif!
+  if (
+    Boolean(order.return_requested) ||
+    ["held_return", "held_dispute"].includes(order.escrow_status) ||
+    order.appeal_status === "pending"
+  ) {
+    return;
+  }
 
   // COD lokal tanpa ekspedisi (kurir toko / ketemuan langsung): uang sudah di tangan seller, tidak perlu payout dari sistem.
-  // COD via ekspedisi Komerce (JNE/J&T/SiCepat): uang masuk ke akun Komerce platform, jadi dicairkan ke Saldo Seller saat delivered/completed.
+  // COD via ekspedisi Komerce (JNE/SiCepat/ID Express/SAP): pencairan ke Saldo Seller HANYA setelah Admin konfirmasi dana COD masuk Dashboard Komerce (payment_status = 'paid').
   if (order.payment_type === "cod" && !isExpeditionCod(order)) {
     return;
   }
 
-  if (
-    String(order.payment_type || "").startsWith("doku") &&
-    order.payment_status !== "paid"
-  ) {
+  if (order.payment_status !== "paid") {
     return;
   }
   const gross = parseFloat(order.product_total) || 0;
@@ -285,6 +290,8 @@ const processOrderReturnInternal = async (
            return_shipping_cost = ?,
            return_fee_charged = 1,
            return_requested = 0,
+           return_status = 'approved',
+           escrow_status = 'released_buyer',
            return_reason = ?,
            returned_at = NOW()
        WHERE id = ? AND return_fee_charged = 0`,
@@ -401,22 +408,17 @@ const markOrderDeliveredInternal = async (orderId, source = "auto") => {
       [orderId],
     );
     if (locked.length && ["processing", "shipped"].includes(locked[0].status)) {
-      if (locked[0].payment_type === "cod" && locked[0].payment_status !== "paid") {
-        await conn.query(
-          "UPDATE orders SET status = 'delivered', payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE id = ?",
-          [orderId],
-        );
-        locked[0].payment_status = "paid";
-      } else {
-        await conn.query(
-          "UPDATE orders SET status = 'delivered' WHERE id = ?",
-          [orderId],
-        );
-      }
+      // Untuk COD, payment_status tetap 'unpaid' sampai Admin konfirmasi dana COD masuk Dashboard Komerce
+      await conn.query(
+        "UPDATE orders SET status = 'delivered' WHERE id = ?",
+        [orderId],
+      );
       await releaseSellerPayout(conn, { ...locked[0], status: "delivered" });
       logger.info("SHIPPING", `Order auto-marked DELIVERED (${source})`, {
         order_id: orderId,
         order_number: locked[0].order_number,
+        payment_type: locked[0].payment_type,
+        payment_status: locked[0].payment_status,
       });
     }
     await conn.commit();

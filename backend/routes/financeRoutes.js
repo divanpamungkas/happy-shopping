@@ -13,6 +13,7 @@ const {
   paginate,
   paginationResponse,
   recordBalance,
+  getPlatformFeePercent,
 } = require("../utils/helpers");
 const { inflightWithdraws } = require("../services/orderCoreService");
 

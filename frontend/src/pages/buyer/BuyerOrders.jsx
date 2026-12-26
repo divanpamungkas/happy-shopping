@@ -524,6 +524,24 @@ export default function BuyerOrders() {
                                 : "."}
                             </p>
                           )}
+                        {o.escrow_status === "held_return" && (
+                          <p className="text-xs font-medium text-amber-700">
+                            Dana retur ditahan (Escrow) — menunggu penjual
+                            menerima paket retur.
+                          </p>
+                        )}
+                        {o.escrow_status === "held_dispute" && (
+                          <p className="text-xs font-medium text-indigo-700">
+                            Dana ditahan selama sengketa banding — menunggu
+                            keputusan Admin.
+                          </p>
+                        )}
+                        {o.escrow_status === "released_buyer" && (
+                          <p className="text-xs font-medium text-emerald-700">
+                            Retur selesai — dana telah dikembalikan ke saldo
+                            Anda.
+                          </p>
+                        )}
                       </div>
 
                       <div className="text-right">

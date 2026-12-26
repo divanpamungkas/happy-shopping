@@ -484,6 +484,11 @@ const getOrdersHandler = async (req, res, roleFilter) => {
       " AND o.return_requested = 1 AND o.status NOT IN ('cancelled', 'returned')";
     cq +=
       " AND o.return_requested = 1 AND o.status NOT IN ('cancelled', 'returned')";
+  } else if (status === "cod_pending_settlement") {
+    q +=
+      " AND o.payment_type = 'cod' AND o.payment_status != 'paid' AND o.status IN ('shipped', 'delivered', 'completed')";
+    cq +=
+      " AND o.payment_type = 'cod' AND o.payment_status != 'paid' AND o.status IN ('shipped', 'delivered', 'completed')";
   } else if (status) {
     q += " AND o.status = ?";
     cq += " AND o.status = ?";
@@ -695,13 +700,7 @@ router.patch(
       }
 
       if (["delivered", "completed"].includes(status)) {
-        if (order.payment_type === "cod" && order.payment_status !== "paid") {
-          await conn.query(
-            "UPDATE orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE id = ?",
-            [order.id],
-          );
-          order.payment_status = "paid";
-        }
+        // COD hanya dianggap lunas & cair setelah Admin konfirmasi dana COD masuk Dashboard Komerce
         await releaseSellerPayout(conn, { ...order, status });
       }
 
@@ -1080,10 +1079,10 @@ router.patch(
           .status(403)
           .json({ success: false, message: "Akses ditolak." });
       }
-      if (["cancelled", "completed"].includes(order.status)) {
+      if (["shipped", "delivered", "completed", "cancelled", "returned"].includes(order.status)) {
         return res.status(400).json({
           success: false,
-          message: "Tidak dapat mengubah resi pada pesanan yang sudah selesai atau dibatalkan.",
+          message: "Pesanan sudah dikirim, nomor resi tidak dapat diubah lagi.",
         });
       }
 
@@ -1550,23 +1549,21 @@ router.patch(
         });
       }
 
-      if (order.payment_type === "cod" && order.payment_status !== "paid") {
-        await conn.query(
-          "UPDATE orders SET status = 'completed', payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()) WHERE id = ?",
-          [order.id],
-        );
-        order.payment_status = "paid";
-      } else {
-        await conn.query("UPDATE orders SET status = 'completed' WHERE id = ?", [
-          order.id,
-        ]);
-      }
+      await conn.query("UPDATE orders SET status = 'completed' WHERE id = ?", [
+        order.id,
+      ]);
+      // Untuk COD, pencairan menunggu konfirmasi Admin bahwa dana COD sudah masuk Dashboard Komerce
       await releaseSellerPayout(conn, { ...order, status: "completed" });
       await conn.commit();
 
+      const msg =
+        order.payment_type === "cod" && order.payment_status !== "paid"
+          ? "Pesanan diterima! Pencairan COD akan diproses setelah dana COD masuk ke Dashboard Komerce."
+          : "Pesanan selesai! Dana bersih (setelah potongan biaya platform) telah dicairkan ke penjual.";
+
       res.json({
         success: true,
-        message: "Pesanan selesai! Dana bersih (setelah potongan biaya platform) telah dicairkan ke penjual.",
+        message: msg,
       });
     } catch (e) {
       await conn.rollback();
@@ -1631,13 +1628,14 @@ router.post(
         `UPDATE orders
          SET return_requested = 1,
              return_status = 'requested',
+             escrow_status = 'held_return',
              return_reason = ?,
              return_unboxing_video = COALESCE(NULLIF(?, ''), return_unboxing_video)
          WHERE id = ?`,
         [reason, unboxingVideo, order.id],
       );
 
-      logger.info("ORDER", "Buyer requested return", {
+      logger.info("ORDER", "Buyer requested return (escrow held)", {
         order_id: order.id,
         order_number: order.order_number,
         buyer_id: req.user.id,
@@ -1649,12 +1647,82 @@ router.post(
       res.json({
         success: true,
         message:
-          "Pengajuan retur berhasil dikirim. Penjual dapat meninjau/mengajukan banding & Admin akan memutuskan.",
+          "Pengajuan retur berhasil dikirim! Saldo otomatis ditahan (Escrow) sampai penjual menerima paket retur tanpa banding atau ada keputusan Admin.",
       });
     } catch (e) {
       res.status(500).json({
         success: false,
         message: e.message || "Gagal mengajukan retur.",
+      });
+    }
+  },
+);
+
+// Penjual mengonfirmasi paket retur sudah diterima (tanpa banding) -> baru dana retur cair ke pembeli
+router.post(
+  "/api/orders/:id/confirm-return-received",
+  authenticateToken,
+  authorizeRoles(...MEMBER_ROLES),
+  async (req, res) => {
+    try {
+      const [orders] = await db.query("SELECT * FROM orders WHERE id = ?", [
+        req.params.id,
+      ]);
+      if (!orders.length) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Order tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (order.seller_id !== req.user.id) {
+        return res
+          .status(403)
+          .json({ success: false, message: "Akses ditolak." });
+      }
+      if (!order.return_requested || order.status === "returned") {
+        return res.status(400).json({
+          success: false,
+          message: "Pesanan ini tidak sedang dalam pengajuan retur aktif.",
+        });
+      }
+      if (order.appeal_status === "pending") {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Pesanan sedang dalam proses sengketa banding. Saldo tertahan sampai keputusan Admin.",
+        });
+      }
+
+      const result = await processOrderReturnInternal(order.id, {
+        returnShippingCost: order.shipping_cost,
+        reason:
+          order.return_reason || "Paket retur diterima penjual tanpa banding",
+        refundBuyer: true,
+        source: "seller_return_received",
+      });
+
+      if (!result.ok) {
+        return res.status(result.statusCode || 400).json({
+          success: false,
+          message: result.message || "Gagal memproses penerimaan retur.",
+        });
+      }
+
+      await db.query(
+        "UPDATE orders SET return_received_at = NOW(), return_status = 'approved', escrow_status = 'released_buyer' WHERE id = ?",
+        [order.id],
+      );
+
+      res.json({
+        success: true,
+        message:
+          "Paket retur dikonfirmasi diterima! Stok telah kembali dan dana retur telah dicairkan ke pembeli.",
+        data: result.data,
+      });
+    } catch (e) {
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal mengonfirmasi paket retur diterima.",
       });
     }
   },
@@ -1733,6 +1801,7 @@ router.post(
       await db.query(
         `UPDATE orders
          SET appeal_status = 'pending',
+             escrow_status = 'held_dispute',
              appeal_reason = ?,
              appeal_resi_photo = ?,
              appeal_item_photo = ?,
@@ -1743,7 +1812,7 @@ router.post(
         [reason, resiPhoto, itemPhoto, packingVideo, order.id],
       );
 
-      logger.info("ORDER", "Seller submitted return appeal", {
+      logger.info("ORDER", "Seller submitted return appeal (escrow held dispute)", {
         order_id: order.id,
         order_number: order.order_number,
         seller_id: req.user.id,
@@ -1751,7 +1820,8 @@ router.post(
 
       res.json({
         success: true,
-        message: "Banding berhasil diajukan! Menunggu keputusan ACC / Tolak dari Admin.",
+        message:
+          "Banding sengketa berhasil diajukan! Saldo tetap tertahan sampai ada keputusan ACC / Tolak dari Admin.",
       });
     } catch (e) {
       res.status(500).json({
@@ -1820,16 +1890,31 @@ router.post(
            SET appeal_status = 'approved',
                return_status = 'rejected',
                return_requested = 0,
+               escrow_status = 'released_seller',
                appeal_admin_note = ?,
                appeal_resolved_at = NOW()
            WHERE id = ?`,
           [adminNote || "Banding penjual disetujui (ACC) oleh admin.", order.id],
         );
+
+        // Jika pesanan sudah selesai/terkirim & sudah lunas, cairkan saldo penjualan ke penjual
+        if (
+          ["delivered", "completed"].includes(order.status) &&
+          order.payment_status === "paid"
+        ) {
+          await releaseSellerPayout(conn, {
+            ...order,
+            return_requested: 0,
+            escrow_status: "released_seller",
+            appeal_status: "approved",
+          });
+        }
       } else {
-        // Tolak Banding: retur tetap diproses sesuai bukti pembeli
+        // Tolak Banding: menangkan pembeli -> retur disetujui & dana retur dicairkan ke pembeli
         await conn.query(
           `UPDATE orders
            SET appeal_status = 'rejected',
+               return_status = 'approved',
                appeal_admin_note = ?,
                appeal_resolved_at = NOW()
            WHERE id = ?`,
@@ -1838,6 +1923,26 @@ router.post(
       }
 
       await conn.commit();
+
+      if (decision === "rejected" && order.status !== "returned" && !order.return_fee_charged) {
+        try {
+          await processOrderReturnInternal(order.id, {
+            returnShippingCost: order.shipping_cost,
+            reason:
+              adminNote ||
+              order.return_reason ||
+              "Banding penjual ditolak Admin — retur disetujui",
+            refundBuyer: true,
+            source: "admin_reject_appeal",
+          });
+        } catch (retErr) {
+          logger.warn("ORDER", "Auto return after reject appeal failed", {
+            order_id: order.id,
+            error: retErr.message,
+          });
+        }
+      }
+
       logger.info("ORDER", `Admin resolved seller appeal: ${decision}`, {
         order_id: order.id,
         order_number: order.order_number,
@@ -1850,9 +1955,9 @@ router.post(
         message:
           decision === "approved"
             ? refundedSellerCost > 0
-              ? `Banding penjual di-ACC! Biaya retur Rp ${Math.round(refundedSellerCost).toLocaleString("id-ID")} dikembalikan ke saldo penjual.`
-              : "Banding penjual di-ACC! Pengajuan retur pembeli ditolak."
-            : "Banding penjual ditolak. Anda dapat melanjutkan proses retur.",
+              ? `Banding penjual di-ACC! Biaya retur Rp ${Math.round(refundedSellerCost).toLocaleString("id-ID")} dikembalikan & dana dilepas ke penjual.`
+              : "Banding penjual di-ACC! Sengketa selesai dan dana dilepas ke penjual."
+            : "Banding penjual ditolak! Retur disetujui, stok kembali, dan dana retur dicairkan ke pembeli.",
       });
     } catch (e) {
       await conn.rollback();
@@ -1919,5 +2024,87 @@ router.post(
 );
 
 // Seller dashboard stats
+
+// Admin mengonfirmasi dana COD sudah masuk Dashboard Komerce -> tandai Lunas & cairkan saldo ke Seller
+router.post(
+  "/api/admin/orders/:id/confirm-cod-settled",
+  authenticateToken,
+  authorizeRoles("admin"),
+  async (req, res) => {
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [orders] = await conn.query(
+        "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+        [req.params.id],
+      );
+      if (!orders.length) {
+        await conn.rollback();
+        return res
+          .status(404)
+          .json({ success: false, message: "Pesanan tidak ditemukan." });
+      }
+      const order = orders[0];
+      if (order.payment_type !== "cod") {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Pesanan ini bukan metode pembayaran COD.",
+        });
+      }
+      if (["cancelled", "returned"].includes(order.status)) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Pesanan yang dibatalkan atau diretur tidak dapat dilunasi.",
+        });
+      }
+      if (order.payment_status === "paid" && order.seller_payout_status === "released") {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Dana COD pesanan ini sudah dikonfirmasi lunas & dicairkan.",
+        });
+      }
+
+      const nextStatus =
+        order.status === "delivered" || order.status === "shipped"
+          ? "completed"
+          : order.status;
+
+      await conn.query(
+        "UPDATE orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, NOW()), status = ? WHERE id = ?",
+        [nextStatus, order.id],
+      );
+
+      await releaseSellerPayout(conn, {
+        ...order,
+        payment_status: "paid",
+        status: nextStatus,
+      });
+
+      await conn.commit();
+      logger.info("PAYOUT", "Admin confirmed COD settled in Komerce Dashboard", {
+        order_id: order.id,
+        order_number: order.order_number,
+        admin_id: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message:
+          "Dana COD dikonfirmasi masuk Dashboard Komerce (Lunas) & saldo bersih telah dicairkan ke penjual!",
+      });
+    } catch (e) {
+      await conn.rollback();
+      res.status(500).json({
+        success: false,
+        message: e.message || "Gagal mengonfirmasi pelunasan COD.",
+      });
+    } finally {
+      conn.release();
+    }
+  },
+);
 
 module.exports = router;

@@ -108,6 +108,29 @@ export default function SellerOrders() {
   const [trackError, setTrackError] = useState("");
   const [generatingId, setGeneratingId] = useState(null);
   const [printingId, setPrintingId] = useState(null);
+  const [confirmingReturnId, setConfirmingReturnId] = useState(null);
+
+  const handleConfirmReturnReceived = async (order) => {
+    const ok = window.confirm(
+      `Konfirmasi bahwa paket retur untuk ${order.order_number} sudah Anda terima kembali dan Anda TIDAK mengajukan banding?\n\nStok akan dikembalikan otomatis, dana retur akan dicairkan ke pembeli, dan biaya ongkir retur dibebankan ke saldo toko.`,
+    );
+    if (!ok) return;
+    setConfirmingReturnId(order.id);
+    try {
+      const res = await post(
+        API_ENDPOINTS.ORDERS.CONFIRM_RETURN_RECEIVED(order.id),
+      );
+      toast.success(
+        res.message ||
+          "Paket retur diterima! Dana retur telah dicairkan ke pembeli.",
+      );
+      load();
+    } catch (err) {
+      toast.error(err.message || "Gagal mengonfirmasi paket retur diterima.");
+    } finally {
+      setConfirmingReturnId(null);
+    }
+  };
 
   const [appealModal, setAppealModal] = useState({
     open: false,
@@ -538,6 +561,14 @@ export default function SellerOrders() {
                         )
                       )}
 
+                      {o.payment_type === "cod" &&
+                        o.payment_status !== "paid" &&
+                        ["delivered", "completed"].includes(o.status) && (
+                          <p className="text-xs font-medium text-amber-700">
+                            Menunggu dana COD masuk ke Dashboard Komerce (belum lunas).
+                          </p>
+                        )}
+
                       {o.seller_payout_status === "released" && (
                         <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-emerald-600">
                           <CheckCircle2 size={13} />
@@ -585,6 +616,23 @@ export default function SellerOrders() {
                         </div>
                       )}
 
+                      {o.escrow_status === "held_return" && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800">
+                          <strong>Saldo Tertahan (Escrow Retur):</strong> Dana belum
+                          cair ke pembeli maupun penjual. Klik{" "}
+                          <strong>Paket Retur Diterima</strong> jika tidak banding,
+                          atau klik <strong>Ajukan Banding</strong> jika ada sengketa.
+                        </p>
+                      )}
+
+                      {o.escrow_status === "held_dispute" && (
+                        <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-800">
+                          <strong>Saldo Tertahan (Proses Sengketa):</strong> Dana
+                          tetap ditahan selama proses banding sampai ada keputusan
+                          ACC / Tolak dari Admin.
+                        </p>
+                      )}
+
                       {o.appeal_status && o.appeal_status !== "none" && (
                         <p
                           className={`text-xs font-semibold ${
@@ -623,9 +671,7 @@ export default function SellerOrders() {
                         <Eye size={14} /> Detail
                       </button>
 
-                      {!["cancelled", "completed", "delivered"].includes(
-                        o.status,
-                      ) &&
+                      {["pending", "processing"].includes(o.status) &&
                         !o.tracking_number &&
                         (o.payment_status === "paid" || o.payment_type === "cod") &&
                         String(o.shipping_courier || "").toUpperCase() !== "COD" && (
@@ -647,7 +693,8 @@ export default function SellerOrders() {
                           </button>
                         )}
 
-                      {(o.shipping_label_url || o.komerce_order_no) && (
+                      {["pending", "processing"].includes(o.status) &&
+                        (o.shipping_label_url || o.komerce_order_no) && (
                         <button
                           type="button"
                           disabled={printingId === o.id}
@@ -666,9 +713,7 @@ export default function SellerOrders() {
                         </button>
                       )}
 
-                      {!["cancelled", "completed", "delivered"].includes(
-                        o.status,
-                      ) && (
+                      {["pending", "processing"].includes(o.status) && (
                         <button
                           type="button"
                           onClick={() => openResiModal(o)}
@@ -688,6 +733,24 @@ export default function SellerOrders() {
                           <Search size={13} /> Lacak Resi
                         </button>
                       )}
+
+                      {Boolean(o.return_requested) &&
+                        o.status !== "returned" &&
+                        o.appeal_status !== "pending" && (
+                          <button
+                            type="button"
+                            disabled={confirmingReturnId === o.id}
+                            onClick={() => handleConfirmReturnReceived(o)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
+                          >
+                            {confirmingReturnId === o.id ? (
+                              <Loader2 className="animate-spin" size={13} />
+                            ) : (
+                              <CheckCircle2 size={13} />
+                            )}
+                            Paket Retur Diterima
+                          </button>
+                        )}
 
                       {(Boolean(o.return_requested) || o.status === "returned") &&
                         !["pending", "approved"].includes(o.appeal_status) && (
@@ -874,20 +937,62 @@ export default function SellerOrders() {
               {selectedOrder.notes && (
                 <p className="text-gray-500">Catatan: {selectedOrder.notes}</p>
               )}
-              <div className="mt-2 border-t pt-2 space-y-1">
+              <div className="mt-2.5 border-t border-gray-100 pt-2.5 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                  Informasi Pembayaran
+                </p>
                 <div className="flex justify-between">
-                  <span className="text-gray-500">Subtotal Produk</span>
-                  <span>{formatCurrency(selectedOrder.product_total)}</span>
+                  <span className="text-gray-500">Subtotal Pesanan</span>
+                  <span className="font-medium text-gray-900">
+                    {formatCurrency(selectedOrder.product_total)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">
-                    Ongkir ({String(selectedOrder.shipping_courier || "-").toUpperCase()}{" "}
+                    Subtotal Ongkos Kirim ({String(selectedOrder.shipping_courier || "-").toUpperCase()}{" "}
                     {selectedOrder.shipping_service || ""})
                   </span>
-                  <span>{formatCurrency(selectedOrder.shipping_cost)}</span>
+                  <span className="font-medium text-gray-900">
+                    {formatCurrency(selectedOrder.shipping_cost)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-rose-600">
+                  <span>
+                    Biaya Platform ({selectedOrder.platform_fee_percent || 5}%)
+                  </span>
+                  <span>
+                    -
+                    {formatCurrency(
+                      Number(selectedOrder.platform_fee_amount) > 0
+                        ? selectedOrder.platform_fee_amount
+                        : Math.round(
+                            (parseFloat(selectedOrder.product_total) || 0) *
+                              ((parseFloat(selectedOrder.platform_fee_percent) || 5) /
+                                100),
+                          ),
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-gray-200 pt-1.5 font-bold text-emerald-700">
+                  <span>Estimasi / Penghasilan Bersih Penjual</span>
+                  <span>
+                    {formatCurrency(
+                      Number(selectedOrder.seller_net_payout) > 0
+                        ? selectedOrder.seller_net_payout
+                        : Math.max(
+                            0,
+                            (parseFloat(selectedOrder.product_total) || 0) -
+                              Math.round(
+                                (parseFloat(selectedOrder.product_total) || 0) *
+                                  ((parseFloat(selectedOrder.platform_fee_percent) || 5) /
+                                    100),
+                              ),
+                          ),
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between font-bold text-primary-600">
-                  <span>Total</span>
+                  <span>Total Dibayar Pembeli</span>
                   <span>{formatCurrency(selectedOrder.total_amount)}</span>
                 </div>
               </div>

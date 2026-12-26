@@ -12,6 +12,7 @@ import Modal from '../../components/ui/Modal';
 
 const STATUS_TABS = [
   { value: '', label: 'Semua' },
+  { value: 'cod_pending_settlement', label: 'COD Belum Cair' },
   { value: 'cancel_requested', label: 'Pengajuan Batal' },
   { value: 'return_requested', label: 'Pengajuan Retur' },
   { value: 'appeal_pending', label: 'Banding Penjual' },
@@ -183,6 +184,27 @@ export default function AdminOrders() {
     loadOrders();
   }, [page, debouncedSearch, statusFilter]);
 
+  const [settlingCodId, setSettlingCodId] = useState(null);
+
+  const handleConfirmCodSettled = async (order) => {
+    const ok = window.confirm(
+      `Konfirmasi dana COD untuk ${order.order_number} (${formatCurrency(order.total_amount)}) sudah masuk di Dashboard Komerce?\n\nStatus pembayaran akan menjadi LUNAS dan saldo bersih penjual (setelah potongan fee 5%) akan otomatis dicairkan.`,
+    );
+    if (!ok) return;
+    setSettlingCodId(order.id);
+    try {
+      const res = await post(API_ENDPOINTS.ADMIN.CONFIRM_COD_SETTLED(order.id));
+      toast.success(
+        res.message || 'Dana COD dikonfirmasi lunas & dicairkan ke penjual!',
+      );
+      loadOrders();
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengonfirmasi pelunasan COD.');
+    } finally {
+      setSettlingCodId(null);
+    }
+  };
+
   const updateStatus = async (id, status) => {
     try {
       await patch(API_ENDPOINTS.ORDERS.STATUS(id), { status });
@@ -339,6 +361,13 @@ export default function AdminOrders() {
                                 : 'Banding Ditolak'}
                           </span>
                         )}
+                        {['held_return', 'held_dispute'].includes(o.escrow_status) && (
+                          <span className="mt-1 inline-block rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            {o.escrow_status === 'held_dispute'
+                              ? 'Saldo Tertahan: Sengketa'
+                              : 'Saldo Tertahan: Retur'}
+                          </span>
+                        )}
                         {Boolean(o.cancel_requested) &&
                           o.cancel_request_status === 'pending' &&
                           o.status !== 'cancelled' && (
@@ -430,7 +459,33 @@ export default function AdminOrders() {
                             </select>
                           )}
 
-                          {Boolean(o.cancel_requested) &&
+                          {o.payment_type === 'cod' &&
+                            o.payment_status !== 'paid' &&
+                            ['shipped', 'delivered', 'completed'].includes(o.status) && (
+                              <button
+                                type="button"
+                                disabled={settlingCodId === o.id}
+                                onClick={() => handleConfirmCodSettled(o)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
+                                title="Tandai lunas & cairkan saldo penjual setelah dana COD masuk Dashboard Komerce"
+                              >
+                                {settlingCodId === o.id ? (
+                                  <Loader2 className="animate-spin" size={12} />
+                                ) : (
+                                  <CheckCircle2 size={12} />
+                                )}
+                                COD Masuk Komerce
+                              </button>
+                            )}
+
+                          {['held_return', 'held_dispute'].includes(o.escrow_status) && (
+                          <span className="mt-1 inline-block rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            {o.escrow_status === 'held_dispute'
+                              ? 'Saldo Tertahan: Sengketa'
+                              : 'Saldo Tertahan: Retur'}
+                          </span>
+                        )}
+                        {Boolean(o.cancel_requested) &&
                             o.cancel_request_status === 'pending' &&
                             !locked && (
                               <button
@@ -635,7 +690,7 @@ export default function AdminOrders() {
                     onClick={() => handleResolveAppeal('rejected')}
                     className="btn-secondary !border-red-300 !text-red-700 hover:!bg-red-50 text-xs"
                   >
-                    <XCircle size={14} /> Tolak Banding
+                    <XCircle size={14} /> Tolak Banding &amp; Cairkan Retur
                   </button>
                   <button
                     type="button"

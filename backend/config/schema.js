@@ -88,6 +88,8 @@ const ensureDokuAndShippingSchema = async () => {
     "ALTER TABLE orders ADD COLUMN appeal_submitted_at DATETIME DEFAULT NULL AFTER appeal_packing_video",
     "ALTER TABLE orders ADD COLUMN appeal_admin_note TEXT DEFAULT NULL AFTER appeal_submitted_at",
     "ALTER TABLE orders ADD COLUMN appeal_resolved_at DATETIME DEFAULT NULL AFTER appeal_admin_note",
+    "ALTER TABLE orders ADD COLUMN escrow_status ENUM('none', 'held_return', 'held_dispute', 'released_buyer', 'released_seller') NOT NULL DEFAULT 'none' AFTER appeal_resolved_at",
+    "ALTER TABLE orders ADD COLUMN return_received_at DATETIME DEFAULT NULL AFTER escrow_status",
   ];
   for (const sql of orderColumns) {
     try {

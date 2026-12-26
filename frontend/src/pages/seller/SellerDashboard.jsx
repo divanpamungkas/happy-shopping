@@ -227,12 +227,12 @@ export default function SellerDashboard() {
       }
     >
       {/* Policy & Negative Balance Notice */}
-      {data.balance < 0 && (
+      {(data?.balance || 0) < 0 && (
         <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 sm:text-sm">
           <AlertCircle size={18} className="mt-0.5 shrink-0 text-rose-600" />
           <div>
             <p className="font-bold">
-              Saldo Toko Minus ({formatCurrency(data.balance)})
+              Saldo Toko Minus ({formatCurrency(data?.balance || 0)})
             </p>
             <p className="mt-0.5 text-xs text-rose-700">
               Terdapat tagihan biaya return/RTS yang dibebankan ke seller. Kekurangan saldo ini akan otomatis terpotong dari pencairan penjualan berikutnya.

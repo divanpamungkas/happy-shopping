@@ -12,6 +12,7 @@ const {
   paginate,
   paginationResponse,
   slugify,
+  generateSku,
   resolveVariantSku,
   attachPricingTiers,
   normalizeProductVariants,

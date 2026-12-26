@@ -371,3 +371,4 @@
 {"timestamp":"2026-12-26T06:48:18.601Z","level":"WARN","scope":"KOMERCE_DELIVERY","message":"Background sync skipped order","meta":{"order_id":53,"error":"invalid referrer, please check your setting referrer"}}
 {"timestamp":"2026-12-26T06:48:18.685Z","level":"ERROR","scope":"KOMERCE_DELIVERY","message":"GET /order/api/v1/orders/detail failed","meta":{"status":401,"mode":"sandbox","response":{"meta":{"message":"invalid referrer, please check your setting referrer","code":401,"status":"failed"},"data":null}}}
 {"timestamp":"2026-12-26T06:48:18.722Z","level":"WARN","scope":"KOMERCE_DELIVERY","message":"Background sync skipped order","meta":{"order_id":52,"error":"invalid referrer, please check your setting referrer"}}
+{"timestamp":"2026-12-26T12:46:06.188Z","level":"INFO","scope":"RAJAONGKIR","message":"Track waybill","meta":{"awb":"KOMSHIP00238234718","courier":"sap","isLegacyPro":false}}

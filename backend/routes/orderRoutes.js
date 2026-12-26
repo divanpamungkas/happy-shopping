@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
 const db = require("../config/db");
 const { uploadDir } = require("../config/upload");
@@ -1192,8 +1194,12 @@ router.get("/api/orders/:id/tracking", authenticateToken, async (req, res) => {
           if (komHistory && (komHistory.manifest?.length || komHistory.delivered)) {
             tracking = komHistory;
           }
-        } catch {
-          // Lanjut ke RajaOngkir / fallback status Komerce
+        } catch (komHistErr) {
+          logger.warn("KOMERCE_DELIVERY", "trackHistoryAwb fallback to RajaOngkir", {
+            order_id: order.id,
+            awb: order.tracking_number,
+            error: komHistErr.message,
+          });
         }
       }
     }
@@ -1459,7 +1465,7 @@ router.get(
 
       let labelUrl = order.shipping_label_url;
       const diskPath = labelUrl
-        ? path.join(__dirname, labelUrl.replace(/^\/+/, ""))
+        ? path.join(__dirname, "..", labelUrl.replace(/^\/+/, ""))
         : null;
 
       if (!labelUrl || (diskPath && !fs.existsSync(diskPath))) {

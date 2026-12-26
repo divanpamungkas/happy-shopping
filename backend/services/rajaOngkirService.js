@@ -42,7 +42,7 @@ const httpRequest = ({ method, urlString, headers = {}, formBody = null }) =>
 
     const req = https.request(
       urlString,
-      { method, headers: reqHeaders, timeout: 20000 },
+      { method, headers: reqHeaders, timeout: 20000, family: 4 },
       (res) => {
         let data = "";
         res.on("data", (chunk) => {
@@ -87,11 +87,12 @@ const httpRequest = ({ method, urlString, headers = {}, formBody = null }) =>
     });
 
     req.on("error", (err) => {
+      const errMsg = err.message || err.code || String(err);
       logger.error("RAJAONGKIR", "Network error", {
         url: urlString,
-        error: err.message,
+        error: errMsg,
       });
-      reject(new Error(`Gagal menghubungi RajaOngkir: ${err.message}`));
+      reject(new Error(`Gagal menghubungi RajaOngkir: ${errMsg}`));
     });
 
     if (postData !== null) req.write(postData);

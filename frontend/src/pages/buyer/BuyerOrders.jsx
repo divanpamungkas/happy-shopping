@@ -416,7 +416,64 @@ export default function BuyerOrders() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    {/* Daftar Produk + Foto (gaya Shopee) */}
+                    {Array.isArray(o.items) && o.items.length > 0 && (
+                      <div className="divide-y divide-gray-100 border-b border-gray-100 bg-white px-5">
+                        {o.items.slice(0, 2).map((item) => (
+                          <div
+                            key={item.id}
+                            onClick={() => openDetail(o.id)}
+                            className="flex cursor-pointer items-center gap-3.5 py-3 transition hover:bg-gray-50/50"
+                          >
+                            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+                              {item.product_image ? (
+                                <img
+                                  src={assetUrl(item.product_image)}
+                                  alt={item.product_name}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-gray-300">
+                                  <Package size={22} />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="line-clamp-2 text-sm font-semibold text-gray-900">
+                                {item.product_name}
+                              </p>
+                              {(item.model || item.variant_name) && (
+                                <p className="mt-0.5 text-xs text-gray-500">
+                                  Varian:{" "}
+                                  {[item.model, item.variant_name]
+                                    .filter(Boolean)
+                                    .join(" - ")}
+                                </p>
+                              )}
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p className="text-xs font-medium text-gray-500">
+                                x {item.quantity}
+                              </p>
+                              <p className="price-text mt-0.5 text-sm font-semibold text-gray-900">
+                                {formatCurrency(item.price)}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                        {o.items.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => openDetail(o.id)}
+                            className="w-full py-2 text-center text-xs font-semibold text-primary-600 hover:underline"
+                          >
+                            + {o.items.length - 2} produk lainnya (lihat detail)
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
                       <div className="space-y-1.5 text-sm">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-gray-800">
                           <PayIcon size={15} className="text-primary-600" />

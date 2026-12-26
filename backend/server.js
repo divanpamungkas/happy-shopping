@@ -3757,6 +3757,39 @@ const getOrdersHandler = async (req, res, roleFilter) => {
   }
   q += " ORDER BY o.created_at DESC LIMIT ? OFFSET ?";
   const [rows] = await db.query(q, [...p, limit, offset]);
+  if (rows.length) {
+    const orderIds = rows.map((r) => r.id);
+    const [allItems] = await db.query(
+      `SELECT oi.id, oi.order_id, oi.product_id, oi.product_name, oi.model, oi.variant_name, oi.quantity, oi.price, p.images as product_images
+       FROM order_items oi
+       LEFT JOIN products p ON oi.product_id = p.id
+       WHERE oi.order_id IN (?)
+       ORDER BY oi.id ASC`,
+      [orderIds],
+    );
+    const itemsByOrder = {};
+    for (const it of allItems) {
+      const imgs = parseImages(it.product_images);
+      if (!itemsByOrder[it.order_id]) itemsByOrder[it.order_id] = [];
+      itemsByOrder[it.order_id].push({
+        id: it.id,
+        product_id: it.product_id,
+        product_name: it.product_name,
+        model: it.model,
+        variant_name: it.variant_name,
+        quantity: it.quantity,
+        price: it.price,
+        product_image: imgs[0] || null,
+      });
+    }
+    for (const row of rows) {
+      row.items = itemsByOrder[row.id] || [];
+      row.total_qty = row.items.reduce(
+        (sum, it) => sum + (parseInt(it.quantity, 10) || 0),
+        0,
+      );
+    }
+  }
   const [[{ total }]] = await db.query(cq, p);
   res.json(paginationResponse(rows, page, limit, total));
 };
@@ -3798,10 +3831,17 @@ app.get("/api/orders/:id", authenticateToken, async (req, res) => {
   )
     return res.status(403).json({ success: false, message: "Akses ditolak." });
   const [items] = await db.query(
-    "SELECT * FROM order_items WHERE order_id = ?",
+    `SELECT oi.*, p.images as product_images
+     FROM order_items oi
+     LEFT JOIN products p ON oi.product_id = p.id
+     WHERE oi.order_id = ?`,
     [order.id],
   );
-  order.items = items;
+  order.items = items.map((it) => {
+    const imgs = parseImages(it.product_images);
+    const { product_images, ...rest } = it;
+    return { ...rest, product_image: imgs[0] || null };
+  });
   res.json({ success: true, data: order });
 });
 

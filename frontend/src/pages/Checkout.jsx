@@ -54,6 +54,10 @@ const COURIER_META = {
     label: "SPX Express",
     badge: "bg-orange-50 text-orange-700 border-orange-200",
   },
+  lion: {
+    label: "Lion Parcel",
+    badge: "bg-red-50 text-red-700 border-red-200",
+  },
 };
 
 const isTruckService = (svc) =>
@@ -774,7 +778,7 @@ export default function Checkout() {
                   </div>
                 </div>
                 <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-[11px] font-semibold text-primary-700">
-                  JNE • SiCepat • ID Express • SAP • Truck
+                  J&amp;T • JNE • SiCepat • ID Express • SPX • Truck
                 </span>
               </div>
 
@@ -932,10 +936,13 @@ export default function Checkout() {
                   const dynamicTabs = [
                     { key: "all", label: "Semua Kurir" },
                     ...[
+                      { key: "jnt", label: "J&T" },
                       { key: "jne", label: "JNE" },
                       { key: "sicepat", label: "SiCepat" },
                       { key: "ide", label: "ID Express" },
+                      { key: "spx", label: "SPX" },
                       { key: "sap", label: "SAP" },
+                      { key: "lion", label: "Lion" },
                     ].filter((t) => availableCodes.has(t.key)),
                     ...(hasTruck ? [{ key: "truck", label: "Truck / Kargo" }] : []),
                   ];

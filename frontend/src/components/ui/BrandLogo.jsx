@@ -73,7 +73,9 @@ export default function BrandLogo({
             ? 'SPX Express'
             : upper === 'SAP'
               ? 'SAP Express'
-              : brand;
+              : upper === 'LION'
+                ? 'Lion Parcel'
+                : brand;
     return (
       <span
         className={`inline-flex items-center justify-center rounded border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 ${className}`}

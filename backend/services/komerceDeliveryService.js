@@ -200,6 +200,17 @@ const searchDestination = async (keyword) => {
 const resolveDestinationId = async ({ label, address, fallbackId }) => {
   const candidates = [];
 
+  if (address) {
+    const cleanedAddr = String(address);
+    const kecMatch = cleanedAddr.match(/kec[.,\s]+([a-zA-Z\s]{3,30})/i);
+    if (kecMatch) {
+      const kecName = kecMatch[1]
+        .replace(/\s+(?:kota|kab|kabupaten|prov|provinsi|rt|rw)\b.*$/i, "")
+        .trim();
+      if (kecName.length >= 3) candidates.push(kecName);
+    }
+  }
+
   if (label) {
     const parts = String(label)
       .split(",")
@@ -211,8 +222,6 @@ const resolveDestinationId = async ({ label, address, fallbackId }) => {
 
   if (address) {
     const cleanedAddr = String(address);
-    const kecMatch = cleanedAddr.match(/kec\.?\s*([a-zA-Z\s]{3,25})/i);
-    if (kecMatch) candidates.push(kecMatch[1].trim());
     const kotaMatch = cleanedAddr.match(/(?:kota|kab\.?)\s*([a-zA-Z\s]{3,25})/i);
     if (kotaMatch) candidates.push(kotaMatch[1].trim());
     const addrParts = cleanedAddr
@@ -224,7 +233,15 @@ const resolveDestinationId = async ({ label, address, fallbackId }) => {
     }
   }
 
+  const isValidSubdistrict = (item) => {
+    const sub = String(item?.subdistrict_name || "").trim();
+    return Boolean(sub && sub !== "-" && sub.toLowerCase() !== "null");
+  };
+
+  const upperContext = `${label || ""} ${address || ""}`.toUpperCase();
   const seen = new Set();
+  let fallbackDummyId = null;
+
   for (const kw of candidates) {
     const key = kw.toLowerCase();
     if (seen.has(key)) continue;
@@ -233,19 +250,37 @@ const resolveDestinationId = async ({ label, address, fallbackId }) => {
     try {
       const list = await searchDestination(kw);
       if (list.length > 0) {
-        if (label) {
-          const upperLabel = String(label).toUpperCase();
-          const exact = list.find((item) => {
-            const city = String(item.city_name || "").toUpperCase();
-            const dist = String(item.district_name || "").toUpperCase();
-            return (
-              (city && upperLabel.includes(city)) ||
-              (dist && upperLabel.includes(dist))
-            );
-          });
-          if (exact?.id) return Number(exact.id);
+        // Komerce kadang mengembalikan baris dummy subdistrict_name: "-" (contoh ID 2373) yang tidak didukung J&T/SPX/Lion.
+        // Selalu utamakan baris dengan subdistrict valid!
+        const validList = list.filter(isValidSubdistrict);
+        const pool = validList.length > 0 ? validList : list;
+
+        if (upperContext.trim()) {
+          const scored = pool
+            .map((item) => {
+              const sub = String(item.subdistrict_name || "").toUpperCase();
+              const dist = String(item.district_name || "").toUpperCase();
+              const city = String(item.city_name || "").toUpperCase();
+              let score = 0;
+              if (sub && sub !== "-" && upperContext.includes(sub)) score += 4;
+              if (dist && dist !== "-" && upperContext.includes(dist)) score += 3;
+              if (city && city !== "-" && upperContext.includes(city)) score += 2;
+              if (isValidSubdistrict(item)) score += 1;
+              return { item, score };
+            })
+            .sort((a, b) => b.score - a.score);
+
+          if (scored[0]?.score >= 3 && scored[0]?.item?.id) {
+            return Number(scored[0].item.id);
+          }
         }
-        if (list[0]?.id) return Number(list[0].id);
+
+        if (validList.length > 0 && validList[0]?.id) {
+          return Number(validList[0].id);
+        }
+        if (!fallbackDummyId && list[0]?.id) {
+          fallbackDummyId = Number(list[0].id);
+        }
       }
     } catch (e) {
       logger.warn("KOMERCE_DELIVERY", "Destination search keyword failed", {
@@ -255,7 +290,7 @@ const resolveDestinationId = async ({ label, address, fallbackId }) => {
     }
   }
 
-  return fallbackId ? Number(fallbackId) : null;
+  return fallbackDummyId || (fallbackId ? Number(fallbackId) : null);
 };
 
 const calculateTariff = async ({

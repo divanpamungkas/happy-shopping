@@ -209,31 +209,40 @@ router.post("/api/shipping/cost", async (req, res) => {
               if (u.includes("JNE")) return "jne";
               if (u.includes("SAP")) return "sap";
               if (u.includes("JNT")) return "jnt";
+              if (u.includes("SPX") || u.includes("SHOPEE")) return "spx";
+              if (u.includes("LION")) return "lion";
               if (u.includes("NINJA")) return "ninja";
               return u.toLowerCase();
             };
 
-            const mapped = komTariffs
-              .map((t) => {
-                const code = mapCourierCode(t.shipping_name);
-                const svc = t.service_name || "REG";
-                const isCargo = /TRUCK|JTR|GOKIL|CARGO|DRG/i.test(svc);
-                return {
+            const dedupMap = new Map();
+            for (const t of komTariffs) {
+              const code = mapCourierCode(t.shipping_name);
+              const svc = t.service_name || "REG";
+              const cost = Math.round(
+                Number(t.shipping_cost_net ?? t.shipping_cost) || 0,
+              );
+              if (cost <= 0) continue;
+              const isCargo = /TRUCK|JTR|GOKIL|CARGO|DRG/i.test(svc);
+              const key = `${code}:${String(svc).toUpperCase()}`;
+              const prev = dedupMap.get(key);
+              if (!prev || cost < prev.cost) {
+                dedupMap.set(key, {
                   code,
                   name: t.shipping_name || code.toUpperCase(),
                   service: svc,
                   description: isCargo
                     ? `${t.shipping_name} Kargo / Truck (${svc})`
                     : `${t.shipping_name} ${svc}`,
-                  cost: Math.round(
-                    Number(t.shipping_cost_net ?? t.shipping_cost) || 0,
-                  ),
+                  cost,
                   etd: t.etd || "-",
                   is_cod: Boolean(t.is_cod),
-                };
-              })
-              .filter((x) => x.cost > 0)
-              .sort((a, b) => a.cost - b.cost);
+                });
+              }
+            }
+            const mapped = Array.from(dedupMap.values()).sort(
+              (a, b) => a.cost - b.cost,
+            );
 
             if (mapped.length > 0) {
               return res.json({

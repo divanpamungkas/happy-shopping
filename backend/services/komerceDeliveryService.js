@@ -767,6 +767,7 @@ const createAutomaticShipment = async ({ order, seller, items, uploadDir }) => {
 module.exports = {
   getConfig,
   isConfigured,
+  getWibDates,
   searchDestination,
   resolveDestinationId,
   calculateTariff,

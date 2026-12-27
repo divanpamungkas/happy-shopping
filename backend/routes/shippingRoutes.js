@@ -219,8 +219,14 @@ router.post("/api/shipping/cost", async (req, res) => {
             for (const t of komTariffs) {
               const code = mapCourierCode(t.shipping_name);
               const svc = t.service_name || "REG";
+              // COD: kurir menagih grand_total Komerce (ongkir kotor), jadi pembeli harus melihat ongkir kotor.
+              // Non-COD: pakai ongkir net (setelah cashback) agar lebih murah.
               const cost = Math.round(
-                Number(t.shipping_cost_net ?? t.shipping_cost) || 0,
+                Number(
+                  is_cod
+                    ? t.shipping_cost ?? t.shipping_cost_net
+                    : t.shipping_cost_net ?? t.shipping_cost,
+                ) || 0,
               );
               if (cost <= 0) continue;
               const isCargo = /TRUCK|JTR|GOKIL|CARGO|DRG/i.test(svc);
@@ -337,6 +343,16 @@ const handleKomerceShippingWebhook = async (req, res) => {
 
     const order = orders[0];
     let action = "ignored";
+
+    // Simpan AWB asinkron dari webhook jika sebelumnya masih kosong (misal J&T)
+    if (awb && !order.tracking_number) {
+      await db.query(
+        "UPDATE orders SET tracking_number = ? WHERE id = ? AND (tracking_number IS NULL OR tracking_number = '')",
+        [awb, order.id],
+      );
+      order.tracking_number = awb;
+      action = "awb_synced";
+    }
 
     if (isReturnedStatus(rawStatus)) {
       const ret = await processOrderReturnInternal(order.id, {

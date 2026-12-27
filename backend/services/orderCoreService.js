@@ -442,7 +442,7 @@ const syncActiveKomerceShipments = async () => {
       `SELECT id, order_number, status, komerce_order_no, tracking_number, shipping_courier, shipping_cost
        FROM orders
        WHERE komerce_order_no IS NOT NULL
-         AND status IN ('processing', 'shipped')
+         AND status IN ('pending', 'processing', 'shipped')
          AND return_fee_charged = 0
        ORDER BY id DESC
        LIMIT 25`,
@@ -450,6 +450,14 @@ const syncActiveKomerceShipments = async () => {
     for (const ord of activeOrders) {
       try {
         const detail = await komerceDeliveryService.getOrderDetail(ord.komerce_order_no);
+        const detailAwb = String(detail?.awb || "").trim();
+        if (detailAwb && !ord.tracking_number) {
+          await db.query(
+            "UPDATE orders SET tracking_number = ? WHERE id = ? AND (tracking_number IS NULL OR tracking_number = '')",
+            [detailAwb, ord.id],
+          );
+          ord.tracking_number = detailAwb;
+        }
         const kStatus = detail?.order_status || "";
         if (isReturnedStatus(kStatus)) {
           await processOrderReturnInternal(ord.id, {
@@ -516,6 +524,86 @@ const autoGenerateShipmentForOrder = async (
 
     if (["cancelled", "completed"].includes(order.status)) {
       return { skipped: true, reason: "order_closed" };
+    }
+
+    // Jika order Komerce SUDAH pernah dibuat (misal J&T menerbitkan AWB asinkron),
+    // JANGAN buat order duplikat! Cek detail / request pickup ulang saja.
+    if (order.komerce_order_no && !order.tracking_number) {
+      const detail = await komerceDeliveryService.getOrderDetail(
+        order.komerce_order_no,
+      );
+      let kStatus = String(detail?.order_status || "").trim();
+      let awb = String(detail?.awb || "").trim();
+      let pickupStatus =
+        /dipacking|pickup|picked|dikirim|terkirim|selesai|delivered/i.test(kStatus)
+          ? "success"
+          : "pending";
+
+      if (!awb && /diajukan/i.test(kStatus)) {
+        const { pickupDate, pickupTime } = komerceDeliveryService.getWibDates();
+        const pickup = await komerceDeliveryService.requestPickup({
+          orderNo: order.komerce_order_no,
+          pickupDate,
+          pickupTime,
+          pickupVehicle: "Motor",
+        });
+        awb = String(pickup?.awb || "").trim();
+        pickupStatus = pickup?.status || (awb ? "success" : "pending");
+        if (pickupStatus === "success") kStatus = "Dipacking";
+      }
+
+      let labelUrl = order.shipping_label_url || null;
+      if (awb) {
+        try {
+          const label = await komerceDeliveryService.printLabel(
+            order.komerce_order_no,
+            {
+              page: "page_5",
+              orderNumber: order.order_number,
+              uploadDir,
+            },
+          );
+          labelUrl = label.publicUrl || labelUrl;
+        } catch (labelErr) {
+          logger.warn("KOMERCE_DELIVERY", "Print label failed while syncing existing order", {
+            order_number: order.order_number,
+            komerce_order_no: order.komerce_order_no,
+            error: labelErr.message,
+          });
+        }
+
+        await db.query(
+          `UPDATE orders
+           SET tracking_number = COALESCE(?, tracking_number),
+               shipping_label_url = COALESCE(?, shipping_label_url),
+               status = CASE WHEN status = 'pending' AND payment_status = 'paid' THEN 'processing' ELSE status END
+           WHERE id = ?`,
+          [awb, labelUrl, order.id],
+        );
+      }
+
+      logger.info("KOMERCE_DELIVERY", `Synced existing Komerce order (${triggerSource})`, {
+        order_id: order.id,
+        order_number: order.order_number,
+        komerce_order_no: order.komerce_order_no,
+        order_status: kStatus,
+        pickup_status: pickupStatus,
+        tracking_number: awb || null,
+      });
+
+      return {
+        skipped: false,
+        synced_existing: true,
+        komerce_order_no: order.komerce_order_no,
+        tracking_number: awb || null,
+        shipping_label_url: labelUrl,
+        pickup_status: pickupStatus,
+        order_status: kStatus || "Dipacking",
+        courier_used: detail?.shipping || order.shipping_courier,
+        service_used: detail?.shipping_type || order.shipping_service,
+        mode: komerceDeliveryService.getConfig().mode,
+        sandbox_fallback: false,
+      };
     }
 
     const courierUpper = String(order.shipping_courier || "").toUpperCase();

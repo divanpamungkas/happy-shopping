@@ -552,13 +552,20 @@ export default function SellerOrders() {
                           </button>
                         </div>
                       ) : (
-                        !["cancelled", "completed"].includes(o.status) && (
+                        !["cancelled", "completed"].includes(o.status) &&
+                        (o.komerce_order_no ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
+                            Order Komerce{" "}
+                            <span className="font-mono">{o.komerce_order_no}</span>{" "}
+                            • Menunggu nomor resi (AWB) dari ekspedisi
+                          </span>
+                        ) : (
                           <p className="text-xs text-amber-600">
                             {o.payment_status === "paid" || o.payment_type === "cod"
                               ? "Resi belum dibuat — klik Generate Resi Otomatis"
                               : "Menunggu pembayaran untuk pembuatan resi otomatis"}
                           </p>
-                        )
+                        ))
                       )}
 
                       {o.payment_type === "cod" &&
@@ -683,18 +690,25 @@ export default function SellerOrders() {
                           >
                             {generatingId === o.id ? (
                               <>
-                                <Loader2 className="animate-spin" size={13} /> Membuat Resi...
+                                <Loader2 className="animate-spin" size={13} />{" "}
+                                {o.komerce_order_no
+                                  ? "Menyinkronkan..."
+                                  : "Membuat Resi..."}
                               </>
                             ) : (
                               <>
-                                <Sparkles size={13} /> Generate Resi Otomatis
+                                <Sparkles size={13} />{" "}
+                                {o.komerce_order_no
+                                  ? "Sinkronkan Resi"
+                                  : "Generate Resi Otomatis"}
                               </>
                             )}
                           </button>
                         )}
 
                       {["pending", "processing"].includes(o.status) &&
-                        (o.shipping_label_url || o.komerce_order_no) && (
+                        (o.shipping_label_url ||
+                          (o.komerce_order_no && o.tracking_number)) && (
                         <button
                           type="button"
                           disabled={printingId === o.id}

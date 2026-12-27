@@ -426,6 +426,7 @@ export default function Checkout() {
     destinationType,
     loadingRegion.districts,
     items,
+    paymentType,
     sellerIds.join(","),
   ]);
 

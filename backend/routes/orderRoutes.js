@@ -1415,6 +1415,17 @@ router.post(
       }
 
       if (!result.tracking_number) {
+        if (result.pickup_status === "success") {
+          const courierLabel = String(
+            result.courier_used || order.shipping_courier || "",
+          ).toUpperCase();
+          return res.json({
+            success: true,
+            awb_pending: true,
+            message: `Order & Pickup Komerce (${result.komerce_order_no}) BERHASIL dibuat (Status: ${result.order_status || "Dipacking"}). Nomor resi ${courierLabel} sedang diterbitkan oleh ekspedisi — klik tombol lagi beberapa saat lagi untuk sinkronkan resi.`,
+            data: result,
+          });
+        }
         return res.status(400).json({
           success: false,
           message: `Order Komerce (${result.komerce_order_no}) dibuat, namun pickup/AWB gagal dari ekspedisi.`,
@@ -1447,6 +1458,7 @@ router.get(
   authenticateToken,
   authorizeRoles(...MEMBER_ROLES, "admin"),
   async (req, res) => {
+    let komerceOrderNo = null;
     try {
       const [orders] = await db.query("SELECT * FROM orders WHERE id = ?", [
         req.params.id,
@@ -1457,6 +1469,7 @@ router.get(
           .json({ success: false, message: "Order tidak ditemukan." });
       }
       const order = orders[0];
+      komerceOrderNo = order.komerce_order_no || null;
       if (req.user.role !== "admin" && order.seller_id !== req.user.id) {
         return res
           .status(403)
@@ -1475,6 +1488,40 @@ router.get(
             message:
               "Label belum tersedia. Klik 'Generate Resi Otomatis' terlebih dahulu.",
           });
+        }
+        if (!order.tracking_number) {
+          let syncedAwb = "";
+          try {
+            const detail = await komerceDeliveryService.getOrderDetail(
+              order.komerce_order_no,
+            );
+            syncedAwb = String(
+              detail?.awb || detail?.cnote || detail?.airway_bill || "",
+            ).trim();
+          } catch (syncErr) {
+            logger.warn(
+              "KOMERCE_DELIVERY",
+              "Failed checking order detail before printing label",
+              {
+                order_id: order.id,
+                komerce_order_no: order.komerce_order_no,
+                error: syncErr.message,
+              },
+            );
+          }
+          if (syncedAwb) {
+            await db.query(
+              "UPDATE orders SET tracking_number = ?, status = CASE WHEN status = 'pending' THEN 'processing' ELSE status END WHERE id = ?",
+              [syncedAwb, order.id],
+            );
+            order.tracking_number = syncedAwb;
+          } else {
+            return res.status(400).json({
+              success: false,
+              awb_pending: true,
+              message: `Nomor resi (AWB) untuk order ${order.komerce_order_no} belum diterbitkan oleh ekspedisi (${String(order.shipping_courier || "").toUpperCase()}). Cek status order di Dashboard Komerce atau klik 'Sinkronkan Resi' beberapa saat lagi.`,
+            });
+          }
         }
         const label = await komerceDeliveryService.printLabel(
           order.komerce_order_no,
@@ -1514,6 +1561,12 @@ router.get(
         order_id: req.params.id,
         error: e.message,
       });
+      if (/print label failed/i.test(String(e.message || ""))) {
+        return res.status(400).json({
+          success: false,
+          message: `Label PDF belum dapat dicetak dari Komerce untuk order ${komerceOrderNo || "-"}. Pastikan nomor resi (AWB) sudah terbit di Dashboard Komerce.`,
+        });
+      }
       res.status(e.statusCode || 500).json({
         success: false,
         message: e.message || "Gagal mengambil label pengiriman.",
